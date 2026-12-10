@@ -38,14 +38,19 @@ import {
   listPhysicalDevices,
   listSimulators,
   querySimulatorLogs,
+  readSimulatorClipboard,
+  rotateSimulatorViaApp,
+  shakeSimulator,
   shutdownSimulator,
   terminateApp,
   uninstallApp,
+  writeSimulatorClipboard,
   type AppStorageReport,
   type EnvOptions,
   type InstalledAppInfo,
   type LogQueryOptions,
 } from './drivers/simctl.js';
+import { runExec } from './utils/exec.js';
 import { WdaDriver } from './drivers/wda.js';
 import { StreamHub } from './stream/stream-hub.js';
 
@@ -79,6 +84,28 @@ export class IosController {
   private selectedUdid: string | null = null;
   private lastSnapshots = new Map<string, UiSnapshot>();
   private lastRows = new Map<string, UiRow[]>();
+  private screenshotStore = new Map<string, { base64: string; mimeType: string; filePath: string; ts: number }>();
+
+  getStoredScreenshot(id: string) {
+    if (id === 'latest') {
+      let latest: { base64: string; mimeType: string; filePath: string; ts: number } | undefined;
+      for (const v of this.screenshotStore.values()) {
+        if (!latest || v.ts > latest.ts) latest = v;
+      }
+      return latest ?? null;
+    }
+    return this.screenshotStore.get(id) ?? null;
+  }
+
+  private rememberScreenshot(base64: string, mimeType: string, filePath: string): string {
+    const id = `shot_${Date.now().toString(36)}_${crypto.randomBytes(2).toString('hex')}`;
+    this.screenshotStore.set(id, { base64, mimeType, filePath, ts: Date.now() });
+    if (this.screenshotStore.size > 12) {
+      const oldestKey = this.screenshotStore.keys().next().value;
+      if (oldestKey) this.screenshotStore.delete(oldestKey);
+    }
+    return id;
+  }
 
   constructor(
     public readonly pluginRoot: string,
@@ -466,8 +493,10 @@ export class IosController {
       const filePath = await this.cache.createFilePath('screenshots', `wda_${dev.udid.slice(0, 8)}`, '.png');
       const fs = await import('node:fs/promises');
       await fs.writeFile(filePath, buf);
+      const resourceId = this.rememberScreenshot(b64, 'image/png', filePath);
       return {
         udid: dev.udid,
+        resourceId,
         filePath,
         base64: b64,
         mimeType: 'image/png',
@@ -482,11 +511,15 @@ export class IosController {
       bucket: 'screenshots',
       deviceName: dev.name,
     });
+    const base64 = shot.buffer.toString('base64');
+    const mimeType = format === 'png' ? 'image/png' : 'image/jpeg';
+    const resourceId = this.rememberScreenshot(base64, mimeType, shot.filePath);
     return {
       udid: dev.udid,
+      resourceId,
       filePath: shot.filePath,
-      base64: shot.buffer.toString('base64'),
-      mimeType: format === 'png' ? 'image/png' : 'image/jpeg',
+      base64,
+      mimeType,
       logicalWidth: dev.logicalWidth || shot.logicalWidth,
       logicalHeight: dev.logicalHeight || shot.logicalHeight,
     };
@@ -497,6 +530,7 @@ export class IosController {
     y: number;
     node: UiNode | null;
     ocrHit: OcrItem | null;
+    screenshotId: string;
     screenshotPath: string;
     screenshotBase64: string;
     device: DeviceInfo;
@@ -521,10 +555,65 @@ export class IosController {
       y: Math.round(y * 10) / 10,
       node,
       ocrHit,
+      screenshotId: shot.resourceId,
       screenshotPath: shot.filePath,
       screenshotBase64: shot.base64,
       device: dev,
     };
+  }
+
+  async rotate(direction: 'left' | 'right' = 'right', udid?: string): Promise<{ udid: string; logicalWidth: number; logicalHeight: number; method: string }> {
+    const dev = await this.requireDevice(udid);
+    // Try AXe rotate first (works for physical devices and iPhone Duo)
+    const axeRes = await runExec('axe', ['rotate', direction, '--udid', dev.udid], {
+      allowFailure: true,
+      timeoutMs: 6_000,
+    });
+    let method = 'axe';
+    if (axeRes.exitCode !== 0) {
+      if (dev.kind !== 'simulator') {
+        throw new Error(axeRes.stderr || 'Failed to rotate physical device.');
+      }
+      await rotateSimulatorViaApp(direction);
+      method = 'simulator-menu';
+    }
+    // Wait briefly for orientation animation and re-read display dimensions
+    await new Promise((r) => setTimeout(r, 450));
+    const disp = await getDisplayInfo(dev.udid).catch(() => null);
+    if (disp) {
+      dev.logicalWidth = disp.width;
+      dev.logicalHeight = disp.height;
+      dev.scale = disp.scale;
+      this.streamHub.setActiveDevice(dev);
+    }
+    await this.streamHub.broadcastStatus();
+    return {
+      udid: dev.udid,
+      logicalWidth: dev.logicalWidth,
+      logicalHeight: dev.logicalHeight,
+      method,
+    };
+  }
+
+  async shake(udid?: string): Promise<string> {
+    const dev = await this.requireDevice(udid);
+    if (dev.kind !== 'simulator') {
+      throw new Error('Shake gesture is supported on iOS Simulators.');
+    }
+    await shakeSimulator(dev.udid);
+    return `Triggered shake on ${dev.name}`;
+  }
+
+  async syncClipboard(action: 'get' | 'set', text?: string, udid?: string): Promise<string> {
+    const dev = await this.requireDevice(udid);
+    if (dev.kind !== 'simulator') {
+      throw new Error('Clipboard sync via simctl is supported on iOS Simulators.');
+    }
+    if (action === 'set') {
+      await writeSimulatorClipboard(dev.udid, text ?? '');
+      return `Copied ${text?.length ?? 0} chars to simulator clipboard`;
+    }
+    return readSimulatorClipboard(dev.udid);
   }
 
   async setEnv(opts: EnvOptions & { udid?: string }): Promise<{ udid: string; applied: string[] }> {
@@ -633,6 +722,7 @@ export class IosController {
   }
 
   async stopAndClean(options?: { shutdownSimulator?: boolean; udid?: string }): Promise<StopCleanResult> {
+    this.screenshotStore.clear();
     return this.streamHub.stopAllAndClean(options);
   }
 

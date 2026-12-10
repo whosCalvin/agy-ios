@@ -2,7 +2,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { McpServer, ResourceTemplate } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
 import { CacheManager, formatBytes } from './cache.js';
@@ -121,6 +121,39 @@ async function main() {
             mimeType: 'text/html;profile=mcp-app',
             text: html,
             _meta: uiMeta,
+          },
+        ],
+      };
+    },
+  );
+
+  server.registerResource(
+    'agy-ios-screenshot',
+    new ResourceTemplate('ios-screenshot://{id}', { list: undefined }),
+    {
+      description: 'Captured iOS Simulator screenshot binary resource for chat context attachment.',
+      mimeType: 'image/jpeg',
+    },
+    async (uri, vars) => {
+      const id = String(vars.id ?? 'latest');
+      const stored = controller.getStoredScreenshot(id);
+      if (!stored) {
+        return {
+          contents: [
+            {
+              uri: uri.href,
+              mimeType: 'text/plain',
+              text: `Screenshot ${id} is no longer cached (it may have been cleared).`,
+            },
+          ],
+        };
+      }
+      return {
+        contents: [
+          {
+            uri: uri.href,
+            mimeType: stored.mimeType,
+            blob: stored.base64,
           },
         ],
       };
@@ -376,6 +409,7 @@ async function main() {
     async (args) => {
       try {
         const shot = await controller.takeScreenshot({ udid: args.udid, format: args.format });
+        const resourceUri = `ios-screenshot://${shot.resourceId}`;
         return {
           content: [
             {
@@ -388,6 +422,14 @@ async function main() {
               text: `Captured screenshot (${shot.logicalWidth}x${shot.logicalHeight}pt) -> ${shot.filePath}`,
             },
           ],
+          structuredContent: {
+            resourceId: shot.resourceId,
+            resourceUri,
+            filePath: shot.filePath,
+            mimeType: shot.mimeType,
+            logicalWidth: shot.logicalWidth,
+            logicalHeight: shot.logicalHeight,
+          },
         };
       } catch (err) {
         return asError(err);
@@ -479,11 +521,21 @@ async function main() {
             z.object({ lat: z.number(), lon: z.number() }),
           ])
           .optional(),
+        rotate: z.enum(['left', 'right']).optional().describe('Rotate device left or right.'),
+        shake: z.boolean().optional().describe('Trigger simulator shake gesture.'),
       },
     },
     async (args) => {
       try {
         const res = await controller.setEnv(args);
+        if (args.rotate) {
+          const r = await controller.rotate(args.rotate, args.udid);
+          res.applied.push(`rotate=${args.rotate} (${r.logicalWidth}x${r.logicalHeight}pt)`);
+        }
+        if (args.shake) {
+          await controller.shake(args.udid);
+          res.applied.push('shake');
+        }
         return asText(
           `Applied environment changes on ${res.udid}: ${res.applied.join(', ') || '(none)'}`,
           res as unknown as Record<string, unknown>,
@@ -690,9 +742,9 @@ async function main() {
     'ios_app_touch',
     {
       title: 'Direct Side-Pane Touch',
-      description: 'Internal app-only touch/swipe/button dispatcher.',
+      description: 'Internal app-only touch/swipe/button/rotate/shake/clipboard dispatcher.',
       inputSchema: {
-        kind: z.enum(['tap', 'swipe', 'button', 'type']),
+        kind: z.enum(['tap', 'swipe', 'button', 'type', 'rotate', 'shake', 'clipboard_get', 'clipboard_set']),
         x: z.number().optional(),
         y: z.number().optional(),
         x2: z.number().optional(),
@@ -700,6 +752,7 @@ async function main() {
         durationSec: z.number().optional(),
         button: z.enum(['home', 'lock', 'siri', 'side-button', 'apple-pay', 'enter', 'delete']).optional(),
         text: z.string().optional(),
+        direction: z.enum(['left', 'right']).optional(),
       },
       _meta: APP_ONLY_META,
     },
@@ -726,6 +779,18 @@ async function main() {
           await controller.typeOrButton({ button: args.button, isUserAction: true });
         } else if (args.kind === 'type' && args.text) {
           await controller.typeOrButton({ text: args.text, isUserAction: true });
+        } else if (args.kind === 'rotate') {
+          const r = await controller.rotate(args.direction ?? 'right');
+          return asText('rotated', { ok: true, ...r });
+        } else if (args.kind === 'shake') {
+          const msg = await controller.shake();
+          return asText(msg, { ok: true, message: msg });
+        } else if (args.kind === 'clipboard_get') {
+          const text = await controller.syncClipboard('get');
+          return asText(text, { ok: true, text });
+        } else if (args.kind === 'clipboard_set') {
+          const msg = await controller.syncClipboard('set', args.text ?? '');
+          return asText(msg, { ok: true, message: msg });
         }
         return asText('ok', { ok: true });
       } catch (err) {
@@ -753,6 +818,8 @@ async function main() {
           y: picked.y,
           node: picked.node,
           ocrHit: picked.ocrHit,
+          screenshotId: picked.screenshotId,
+          screenshotUri: `ios-screenshot://${picked.screenshotId}`,
           screenshotPath: picked.screenshotPath,
           device: picked.device,
         });

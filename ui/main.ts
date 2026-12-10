@@ -59,6 +59,13 @@ interface StopCleanResult {
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
+const ICON_PHONE =
+  '<svg class="ic-lg" viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="3"/><line x1="10" y1="18" x2="14" y2="18"/></svg>';
+const ICON_POWER =
+  '<svg class="ic-lg" viewBox="0 0 24 24"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></svg>';
+const ICON_SYNC =
+  '<svg class="ic-lg" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>';
+
 const elStatusDot = $<HTMLSpanElement>('status-dot');
 const elDeviceSelect = $<HTMLSelectElement>('device-select');
 const elBtnRefresh = $<HTMLButtonElement>('btn-refresh');
@@ -69,7 +76,20 @@ const elOptStopCleanOnly = $<HTMLButtonElement>('opt-stop-clean-only');
 const elOptShutdownClean = $<HTMLButtonElement>('opt-shutdown-clean');
 const elDropdownCacheMeta = $<HTMLDivElement>('dropdown-cache-meta');
 
+// View controls (dsh-ios parity)
+const elSizeFit = $<HTMLButtonElement>('size-fit');
+const elSizeS = $<HTMLButtonElement>('size-s');
+const elSizeM = $<HTMLButtonElement>('size-m');
+const elSizeL = $<HTMLButtonElement>('size-l');
+const elBtnZoomOut = $<HTMLButtonElement>('btn-zoom-out');
+const elBtnZoomIn = $<HTMLButtonElement>('btn-zoom-in');
+const elZoomLabel = $<HTMLSpanElement>('zoom-label');
+const elFrameShell = $<HTMLButtonElement>('frame-shell');
+const elFrameBezel = $<HTMLButtonElement>('frame-bezel');
+const elFrameNone = $<HTMLButtonElement>('frame-none');
+
 const elToast = $<HTMLDivElement>('toast');
+const elStageWrap = $<HTMLElement>('stage-wrap');
 const elPhoneFrame = $<HTMLDivElement>('phone-frame');
 const elScreenBox = $<HTMLDivElement>('screen-box');
 const elLiveImg = $<HTMLImageElement>('live-img');
@@ -82,16 +102,23 @@ const elIdleSub = $<HTMLDivElement>('idle-sub');
 const elBtnResume = $<HTMLButtonElement>('btn-resume');
 const elBtnBootSim = $<HTMLButtonElement>('btn-boot-sim');
 
+// Toolbar buttons
 const elBtnHome = $<HTMLButtonElement>('btn-home');
-const elBtnPick = $<HTMLButtonElement>('btn-pick');
+const elBtnLock = $<HTMLButtonElement>('btn-lock');
+const elBtnRotate = $<HTMLButtonElement>('btn-rotate');
+const elBtnShake = $<HTMLButtonElement>('btn-shake');
 const elBtnAttachShot = $<HTMLButtonElement>('btn-attach-shot');
+const elBtnPick = $<HTMLButtonElement>('btn-pick');
 const elBtnThemeToggle = $<HTMLButtonElement>('btn-theme-toggle');
 const elBtnStatusbar = $<HTMLButtonElement>('btn-statusbar');
 const elBtnToggleType = $<HTMLButtonElement>('btn-toggle-type');
+const elBtnToggleClip = $<HTMLButtonElement>('btn-toggle-clip');
 const elBtnToggleDebug = $<HTMLButtonElement>('btn-toggle-debug');
 const elBtnToggleLogs = $<HTMLButtonElement>('btn-toggle-logs');
 
+// Drawers
 const elDrawerType = $<HTMLElement>('drawer-type');
+const elDrawerClip = $<HTMLElement>('drawer-clip');
 const elDrawerDebug = $<HTMLElement>('drawer-debug');
 const elDrawerLogs = $<HTMLElement>('drawer-logs');
 
@@ -99,6 +126,10 @@ const elInputText = $<HTMLInputElement>('input-text');
 const elBtnSendText = $<HTMLButtonElement>('btn-send-text');
 const elBtnKeyEnter = $<HTMLButtonElement>('btn-key-enter');
 const elBtnKeyDel = $<HTMLButtonElement>('btn-key-del');
+
+const elInputClip = $<HTMLInputElement>('input-clip');
+const elBtnClipSet = $<HTMLButtonElement>('btn-clip-set');
+const elBtnClipGet = $<HTMLButtonElement>('btn-clip-get');
 
 const elInputDeeplink = $<HTMLInputElement>('input-deeplink');
 const elBtnOpenUrl = $<HTMLButtonElement>('btn-open-url');
@@ -138,6 +169,12 @@ let statusBarCleanNext = true;
 let toastTimer: number | null = null;
 let logBuffer: string[] = [];
 
+type SizeMode = 'fit' | 's' | 'm' | 'l' | 'zoom';
+type FrameStyle = 'shell' | 'bezel' | 'none';
+let sizeMode: SizeMode = 'fit';
+let zoomPct = 100;
+let frameStyle: FrameStyle = 'shell';
+
 function fmtBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
@@ -153,6 +190,50 @@ function showToast(message: string, tone: 'info' | 'success' | 'error' = 'info',
   }, durationMs);
 }
 
+function applyViewportSizing() {
+  const lw = currentStatus?.activeDevice?.logicalWidth || 402;
+  const lh = currentStatus?.activeDevice?.logicalHeight || 874;
+  elPhoneFrame.style.aspectRatio = `${lw} / ${lh}`;
+
+  [elSizeFit, elSizeS, elSizeM, elSizeL].forEach((b) => b.classList.remove('active'));
+  if (sizeMode === 'fit') {
+    elSizeFit.classList.add('active');
+    elStageWrap.className = 'stage-wrap mode-fit';
+    elPhoneFrame.style.width = '';
+    elPhoneFrame.style.height = '100%';
+    elZoomLabel.textContent = '适应';
+  } else {
+    elStageWrap.className = 'stage-wrap mode-fixed';
+    let targetW = Math.round((lw * zoomPct) / 100);
+    if (sizeMode === 's') {
+      elSizeS.classList.add('active');
+      targetW = 240;
+      elZoomLabel.textContent = 'S';
+    } else if (sizeMode === 'm') {
+      elSizeM.classList.add('active');
+      targetW = 310;
+      elZoomLabel.textContent = 'M';
+    } else if (sizeMode === 'l') {
+      elSizeL.classList.add('active');
+      targetW = 390;
+      elZoomLabel.textContent = 'L';
+    } else {
+      elZoomLabel.textContent = `${zoomPct}%`;
+    }
+    elPhoneFrame.style.width = `${targetW}px`;
+    elPhoneFrame.style.height = 'auto';
+  }
+}
+
+function applyFrameStyle(next: FrameStyle) {
+  frameStyle = next;
+  elPhoneFrame.classList.remove('style-shell', 'style-bezel', 'style-none');
+  elPhoneFrame.classList.add(`style-${next}`);
+  elFrameShell.classList.toggle('active', next === 'shell');
+  elFrameBezel.classList.toggle('active', next === 'bezel');
+  elFrameNone.classList.toggle('active', next === 'none');
+}
+
 function setIdleState(mode: 'stopped' | 'no-device' | 'connecting' | 'live', detail?: string) {
   if (mode === 'live') {
     elIdleOverlay.classList.add('hidden');
@@ -165,19 +246,19 @@ function setIdleState(mode: 'stopped' | 'no-device' | 'connecting' | 'live', det
   elLiveImg.removeAttribute('src');
 
   if (mode === 'stopped') {
-    elIdleIcon.textContent = '🧹';
+    elIdleIcon.innerHTML = ICON_POWER;
     elIdleTitle.textContent = '已停止后台服务并清理缓存';
     elIdleSub.textContent = detail || '所有推流、日志和隧道进程已退出，缓存已清空。需要时点击下方重新连接。';
     elBtnResume.classList.remove('hidden');
     elBtnBootSim.classList.add('hidden');
   } else if (mode === 'no-device') {
-    elIdleIcon.textContent = '📱';
+    elIdleIcon.innerHTML = ICON_PHONE;
     elIdleTitle.textContent = '未检测到已启动的 iOS 模拟器';
     elIdleSub.textContent = detail || '点击下方一键启动默认 iPhone 模拟器，或在顶部下拉框选择设备。';
     elBtnResume.classList.add('hidden');
     elBtnBootSim.classList.remove('hidden');
   } else {
-    elIdleIcon.textContent = '⏳';
+    elIdleIcon.innerHTML = ICON_SYNC;
     elIdleTitle.textContent = '正在建立实时画面流…';
     elIdleSub.textContent = detail || '连接到本机 iOS Simulator';
     elBtnResume.classList.remove('hidden');
@@ -228,13 +309,11 @@ function connectStream(status: StreamStatus) {
     return;
   }
 
-  // Update phone aspect ratio & SVG viewBox to exact device logical dimensions
-  const lw = status.activeDevice.logicalWidth || 393;
-  const lh = status.activeDevice.logicalHeight || 852;
-  elPhoneFrame.style.aspectRatio = `${lw} / ${lh}`;
+  const lw = status.activeDevice.logicalWidth || 402;
+  const lh = status.activeDevice.logicalHeight || 874;
   elCursorLayer.setAttribute('viewBox', `0 0 ${lw} ${lh}`);
+  applyViewportSizing();
 
-  // Connect WebSocket for live Agent Cursor + log stream + instant status updates
   if (status.wsOrigin && (!ws || ws.readyState === WebSocket.CLOSED || ws.readyState === WebSocket.CLOSING)) {
     try {
       ws = new WebSocket(`${status.wsOrigin}/ws`);
@@ -249,7 +328,7 @@ function connectStream(status: StreamStatus) {
             appendLogLine((msg.data as { line: string }).line);
           } else if (msg.type === 'stop_clean_result') {
             const res = msg.data as StopCleanResult;
-            showToast(`✅ ${res.message}`, 'success', 5500);
+            showToast(res.message, 'success', 5500);
           }
         } catch {
           // ignore
@@ -265,7 +344,6 @@ function connectStream(status: StreamStatus) {
     return;
   }
 
-  // Prefer direct 20fps MJPEG stream from loopback
   if (status.streamUrl) {
     const cacheBustUrl = `${status.streamUrl}?t=${Date.now()}`;
     if (!elLiveImg.src || !elLiveImg.src.startsWith(status.streamUrl)) {
@@ -298,7 +376,8 @@ function applyDevices(devices: { simulators: DeviceInfo[]; physical: DeviceInfo[
     for (const d of items) {
       const opt = document.createElement('option');
       opt.value = d.udid;
-      opt.textContent = `${d.state === 'Booted' || d.state === 'Connected' ? '● ' : '○ '}${d.name} (${d.runtime})`;
+      const prefix = d.state === 'Booted' || d.state === 'Connected' ? '[运行中] ' : '';
+      opt.textContent = `${prefix}${d.name} (${d.runtime})`;
       if (d.udid === devices.activeUdid) opt.selected = true;
       grp.appendChild(opt);
     }
@@ -329,7 +408,6 @@ function applyStatus(status: StreamStatus, triggerStream = true) {
   elFooterStats.textContent = `缓存 ${fmtBytes(status.cache.totalBytes)} (${status.cache.fileCount}) · ${procCount} 进程`;
   elDropdownCacheMeta.textContent = `当前缓存：${fmtBytes(status.cache.totalBytes)} (${status.cache.fileCount} 文件) · 活跃进程：${procCount}`;
 
-  // WDA controls
   if (status.wda.connected) {
     elWdaStatusText.textContent = `已连接 ${status.wda.deviceName ?? status.wda.udid} (:${status.wda.wdaPort})`;
     elBtnWdaConnect.classList.add('hidden');
@@ -340,9 +418,9 @@ function applyStatus(status: StreamStatus, triggerStream = true) {
     elBtnWdaDisconnect.classList.add('hidden');
   }
 
-  // Log button label
   elBtnLogStream.textContent = status.logsStreaming ? '停止日志' : '开始日志';
   elBtnToggleLogs.classList.toggle('active', status.logsStreaming || !elDrawerLogs.classList.contains('hidden'));
+  applyViewportSizing();
 
   if (status.manuallyStopped) {
     stopFallbackPolling();
@@ -460,7 +538,7 @@ async function performStopAndClean(shutdownSimulator: boolean) {
     });
     const sc = res.structuredContent as StopCleanResult | undefined;
     const msg = sc?.message || '已停止推流并清理缓存';
-    showToast(`✅ ${msg}`, 'success', 6000);
+    showToast(msg, 'success', 6000);
     setIdleState('stopped', msg);
     await refreshStatus();
   } catch (err) {
@@ -477,8 +555,8 @@ let pointerDownPos: { x: number; y: number; ts: number } | null = null;
 
 function toLogicalCoords(ev: PointerEvent): { x: number; y: number } {
   const rect = elScreenBox.getBoundingClientRect();
-  const lw = currentStatus?.activeDevice?.logicalWidth || 393;
-  const lh = currentStatus?.activeDevice?.logicalHeight || 852;
+  const lw = currentStatus?.activeDevice?.logicalWidth || 402;
+  const lh = currentStatus?.activeDevice?.logicalHeight || 874;
   const normX = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width));
   const normY = Math.max(0, Math.min(1, (ev.clientY - rect.top) / rect.height));
   return {
@@ -517,6 +595,8 @@ elScreenBox.addEventListener('pointerup', async (ev) => {
         y: number;
         node?: { ref: string; type: string; label?: string; identifier?: string; x: number; y: number; width: number; height: number } | null;
         ocrHit?: { text: string } | null;
+        screenshotId: string;
+        screenshotUri: string;
         screenshotPath: string;
         device: DeviceInfo;
       } | undefined;
@@ -531,7 +611,7 @@ elScreenBox.addEventListener('pointerup', async (ev) => {
             : sc.ocrHit
               ? `Vision OCR Text: "${sc.ocrHit.text}"`
               : `No accessibility node at point (coordinates only)`,
-          `Screenshot Path: ${sc.screenshotPath}`,
+          `Screenshot File: ${sc.screenshotPath}`,
         ].join('\n');
 
         const caps = app.getHostCapabilities();
@@ -541,13 +621,20 @@ elScreenBox.addEventListener('pointerup', async (ev) => {
               {
                 type: 'text',
                 text: summary,
-                _meta: { 'com.google.antigravity/ui': { label: `📱 ${label}` } },
+                _meta: { 'com.google.antigravity/ui': { label: `iOS 元素: ${label}` } },
+              },
+              {
+                type: 'resource_link',
+                uri: sc.screenshotUri,
+                name: `${sc.screenshotId}.jpg`,
+                title: `iOS 截屏 (${sc.device.name})`,
+                mimeType: 'image/jpeg',
               },
             ],
           });
-          showToast(`📎 已附带元素「${label}」与截图路径到下一条对话`, 'success');
+          showToast(`已将元素「${label}」与当前截屏附带到下一条对话`, 'success');
         } else {
-          showToast(`识别到「${label}」(${sc.x}, ${sc.y})`, 'success');
+          showToast(`已识别元素「${label}」(${sc.x}, ${sc.y})`, 'success');
         }
       }
     } catch (err) {
@@ -556,7 +643,6 @@ elScreenBox.addEventListener('pointerup', async (ev) => {
     return;
   }
 
-  // Normal interactive tap or swipe
   if (dist < 14) {
     renderAgentCursor({ id: 'u', kind: 'tap', x: end.x, y: end.y, method: 'user', ts: Date.now() });
     await app.callServerTool({ name: 'ios_app_touch', arguments: { kind: 'tap', x: end.x, y: end.y } }).catch(() => undefined);
@@ -571,6 +657,40 @@ elScreenBox.addEventListener('pointerup', async (ev) => {
       .catch(() => undefined);
   }
 });
+
+// ---------------------------------------------------------------------------
+// View Controls (Fit / S / M / L / Zoom / Frame Style)
+// ---------------------------------------------------------------------------
+elSizeFit.addEventListener('click', () => {
+  sizeMode = 'fit';
+  applyViewportSizing();
+});
+elSizeS.addEventListener('click', () => {
+  sizeMode = 's';
+  applyViewportSizing();
+});
+elSizeM.addEventListener('click', () => {
+  sizeMode = 'm';
+  applyViewportSizing();
+});
+elSizeL.addEventListener('click', () => {
+  sizeMode = 'l';
+  applyViewportSizing();
+});
+elBtnZoomOut.addEventListener('click', () => {
+  sizeMode = 'zoom';
+  zoomPct = Math.max(50, zoomPct - 10);
+  applyViewportSizing();
+});
+elBtnZoomIn.addEventListener('click', () => {
+  sizeMode = 'zoom';
+  zoomPct = Math.min(125, zoomPct + 10);
+  applyViewportSizing();
+});
+
+elFrameShell.addEventListener('click', () => applyFrameStyle('shell'));
+elFrameBezel.addEventListener('click', () => applyFrameStyle('bezel'));
+elFrameNone.addEventListener('click', () => applyFrameStyle('none'));
 
 // ---------------------------------------------------------------------------
 // Button Wiring
@@ -636,6 +756,34 @@ elBtnHome.addEventListener('click', () => {
   void app.callServerTool({ name: 'ios_app_touch', arguments: { kind: 'button', button: 'home' } });
 });
 
+elBtnLock.addEventListener('click', () => {
+  void app.callServerTool({ name: 'ios_app_touch', arguments: { kind: 'button', button: 'lock' } });
+});
+
+elBtnRotate.addEventListener('click', async () => {
+  try {
+    const res = await app.callServerTool({ name: 'ios_app_touch', arguments: { kind: 'rotate', direction: 'right' } });
+    if (res.isError) {
+      const txt = res.content?.find((c) => c.type === 'text') as { text?: string } | undefined;
+      showToast(txt?.text || '旋转失败（可能需要授予辅助功能权限）', 'error', 5000);
+    } else {
+      showToast('已旋转设备方向', 'success', 2000);
+      await refreshStatus();
+    }
+  } catch (err) {
+    showToast(`旋转失败: ${String(err)}`, 'error');
+  }
+});
+
+elBtnShake.addEventListener('click', async () => {
+  try {
+    await app.callServerTool({ name: 'ios_app_touch', arguments: { kind: 'shake' } });
+    showToast('已触发摇一摇手势', 'success', 2000);
+  } catch (err) {
+    showToast(`摇一摇失败: ${String(err)}`, 'error');
+  }
+});
+
 elBtnPick.addEventListener('click', () => {
   pickMode = !pickMode;
   elBtnPick.classList.toggle('active', pickMode);
@@ -646,21 +794,35 @@ elBtnPick.addEventListener('click', () => {
 elBtnAttachShot.addEventListener('click', async () => {
   try {
     const res = await app.callServerTool({ name: 'ios_screenshot', arguments: { format: 'jpeg' } });
-    const txt = res.content?.find((c) => c.type === 'text') as { text?: string } | undefined;
+    const sc = res.structuredContent as {
+      resourceId?: string;
+      resourceUri?: string;
+      filePath?: string;
+      mimeType?: string;
+      logicalWidth?: number;
+      logicalHeight?: number;
+    } | undefined;
     const caps = app.getHostCapabilities();
-    if (caps?.updateModelContext && txt?.text) {
+    if (caps?.updateModelContext && sc?.resourceUri) {
       await app.updateModelContext({
         content: [
           {
+            type: 'resource_link',
+            uri: sc.resourceUri,
+            name: `${sc.resourceId ?? 'screenshot'}.jpg`,
+            title: `iOS 截屏 (${currentStatus?.activeDevice?.name ?? 'Simulator'})`,
+            mimeType: sc.mimeType ?? 'image/jpeg',
+          },
+          {
             type: 'text',
-            text: `[iOS Simulator Screenshot]\n${txt.text}`,
-            _meta: { 'com.google.antigravity/ui': { label: '📸 iOS 截屏' } },
+            text: `[iOS Simulator Screenshot]\nDevice: ${currentStatus?.activeDevice?.name ?? 'Simulator'} (${sc.logicalWidth}x${sc.logicalHeight}pt)\nFile: ${sc.filePath ?? ''}`,
+            _meta: { 'com.google.antigravity/ui': { label: '截屏路径信息' } },
           },
         ],
       });
-      showToast('📎 已将当前模拟器截屏路径附带到下一条对话', 'success');
+      showToast('已将当前截屏挂到下一条对话的上下文胶囊，直接输入问题发送即可', 'success', 4500);
     } else {
-      showToast(txt?.text || '已保存截屏到缓存', 'success');
+      showToast(`已保存截屏到缓存: ${sc?.filePath ?? ''}`, 'success');
     }
     await refreshStatus();
   } catch (err) {
@@ -673,7 +835,7 @@ elBtnThemeToggle.addEventListener('click', async () => {
   darkModeNext = mode === 'dark' ? 'light' : 'dark';
   try {
     await app.callServerTool({ name: 'ios_env', arguments: { appearance: mode } });
-    showToast(`已切换模拟器为 ${mode === 'dark' ? '深色模式' : '浅色模式'}`, 'success', 2000);
+    showToast(`已切换模拟器为${mode === 'dark' ? '深色模式' : '浅色模式'}`, 'success', 2000);
   } catch (err) {
     showToast(`切换外观失败: ${String(err)}`, 'error');
   }
@@ -692,8 +854,8 @@ elBtnStatusbar.addEventListener('click', async () => {
 
 function toggleDrawer(target: HTMLElement, btn: HTMLButtonElement) {
   const willOpen = target.classList.contains('hidden');
-  [elDrawerType, elDrawerDebug, elDrawerLogs].forEach((d) => d.classList.add('hidden'));
-  [elBtnToggleType, elBtnToggleDebug, elBtnToggleLogs].forEach((b) => b.classList.remove('active'));
+  [elDrawerType, elDrawerClip, elDrawerDebug, elDrawerLogs].forEach((d) => d.classList.add('hidden'));
+  [elBtnToggleType, elBtnToggleClip, elBtnToggleDebug, elBtnToggleLogs].forEach((b) => b.classList.remove('active'));
   if (willOpen) {
     target.classList.remove('hidden');
     btn.classList.add('active');
@@ -703,6 +865,10 @@ function toggleDrawer(target: HTMLElement, btn: HTMLButtonElement) {
 elBtnToggleType.addEventListener('click', () => {
   toggleDrawer(elDrawerType, elBtnToggleType);
   if (!elDrawerType.classList.contains('hidden')) elInputText.focus();
+});
+elBtnToggleClip.addEventListener('click', () => {
+  toggleDrawer(elDrawerClip, elBtnToggleClip);
+  if (!elDrawerClip.classList.contains('hidden')) elInputClip.focus();
 });
 elBtnToggleDebug.addEventListener('click', () => toggleDrawer(elDrawerDebug, elBtnToggleDebug));
 elBtnToggleLogs.addEventListener('click', () => toggleDrawer(elDrawerLogs, elBtnToggleLogs));
@@ -726,6 +892,27 @@ elBtnKeyEnter.addEventListener('click', () => {
 });
 elBtnKeyDel.addEventListener('click', () => {
   void app.callServerTool({ name: 'ios_app_touch', arguments: { kind: 'button', button: 'delete' } });
+});
+
+elBtnClipSet.addEventListener('click', async () => {
+  const text = elInputClip.value;
+  try {
+    await app.callServerTool({ name: 'ios_app_touch', arguments: { kind: 'clipboard_set', text } });
+    showToast(`已写入 ${text.length} 个字符到模拟器剪贴板`, 'success', 2500);
+  } catch (err) {
+    showToast(`写入剪贴板失败: ${String(err)}`, 'error');
+  }
+});
+
+elBtnClipGet.addEventListener('click', async () => {
+  try {
+    const res = await app.callServerTool({ name: 'ios_app_touch', arguments: { kind: 'clipboard_get' } });
+    const sc = res.structuredContent as { text?: string } | undefined;
+    elInputClip.value = sc?.text ?? '';
+    showToast('已读取模拟器剪贴板内容', 'success', 2000);
+  } catch (err) {
+    showToast(`读取剪贴板失败: ${String(err)}`, 'error');
+  }
 });
 
 elBtnOpenUrl.addEventListener('click', async () => {
@@ -824,6 +1011,7 @@ async function bootstrap() {
       elBtnPick.classList.add('hidden');
     }
 
+    applyFrameStyle(frameStyle);
     await refreshStatus();
     statusPollTimer = window.setInterval(() => {
       if (!ws || ws.readyState !== WebSocket.OPEN) {

@@ -433,6 +433,56 @@ export async function uninstallApp(udid: string, bundleId: string): Promise<void
   await runExec('xcrun', ['simctl', 'uninstall', udid, bundleId], { timeoutMs: 30_000 });
 }
 
+export async function rotateSimulatorViaApp(direction: 'left' | 'right'): Promise<void> {
+  const menuItem = direction === 'left' ? 'Rotate Left' : 'Rotate Right';
+  const script = `
+    tell application "Simulator" to activate
+    tell application "System Events"
+      tell process "Simulator"
+        click menu item "${menuItem}" of menu 1 of menu bar item "Device" of menu bar 1
+      end tell
+    end tell
+  `;
+  await runExec('osascript', ['-e', script], { timeoutMs: 8_000 });
+}
+
+export async function shakeSimulator(udid: string): Promise<void> {
+  // Post UIKit shake notification first (works even headless without Simulator.app focus)
+  const res = await runExec('xcrun', ['simctl', 'notify_post', udid, 'com.apple.UIKit.SimulatorShake'], {
+    allowFailure: true,
+    timeoutMs: 5_000,
+  });
+  if (res.exitCode === 0) return;
+
+  const script = `
+    tell application "Simulator" to activate
+    tell application "System Events"
+      tell process "Simulator"
+        click menu item "Shake" of menu 1 of menu bar item "Device" of menu bar 1
+      end tell
+    end tell
+  `;
+  await runExec('osascript', ['-e', script], { timeoutMs: 8_000 });
+}
+
+export async function readSimulatorClipboard(udid: string): Promise<string> {
+  const { stdout } = await runExec('xcrun', ['simctl', 'pbpaste', udid], { timeoutMs: 5_000 });
+  return stdout;
+}
+
+export async function writeSimulatorClipboard(udid: string, text: string): Promise<void> {
+  // Use `axe clipboard` when available or python/sh pipe to simctl pbcopy
+  const axeRes = await runExec('axe', ['clipboard', text, '--udid', udid], {
+    allowFailure: true,
+    timeoutMs: 6_000,
+  });
+  if (axeRes.exitCode === 0) return;
+  await runExec('sh', ['-c', 'printf "%s" "$AGY_CLIP" | xcrun simctl pbcopy "$AGY_UDID"'], {
+    env: { AGY_CLIP: text, AGY_UDID: udid },
+    timeoutMs: 6_000,
+  });
+}
+
 export async function buildAndRunProject(
   udid: string,
   projectDir: string,

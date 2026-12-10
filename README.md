@@ -14,8 +14,8 @@
   - 原生 Swift 编译的 `bin/vision-ocr`（基于 macOS `Vision.framework`，支持简繁中文与英文），当无障碍树缺失（如 Flutter 自绘控件）时自动兜底文字定位。
   - 列表行提取（`ios_ui_rows`），自动解析行内数字计数器。
 - **Agent 操作光标可视化**：Agent 执行点击、滑动时，侧边栏画面实时叠加动效波纹、滑动路径和定位方式标签。
-- **Antigravity 人机协同（拾取元素 / 附带截屏）**：开启侧边栏「🎯 拾取」模式点击屏幕，通过 `updateModelContext()` 直接把元素节点与截图路径附带为下一条对话的上下文胶囊。
-- **全套调试工具栏**：深/浅色切换、9:41 满电状态栏、Deep Link、动态字体大小、模拟推送、权限管理、App 沙盒 `UserDefaults` 与目录查看、实时 unified logs 抽屉。
+- **Antigravity 人机协同（拾取元素 / 截屏发对话）**：开启侧边栏「拾取元素」模式点击屏幕，或直接点「截屏发对话」，通过 `updateModelContext()` 把真实图片资源（`ios-screenshot://...`）与元素节点附带为下一条对话的上下文胶囊。
+- **完整视图控制与调试工具栏**：支持 `适应` / `S` / `M` / `L` / `50%–125%` 缩放、拟真机身/细边框/无边框外壳切换、Home、锁屏、旋转、摇一摇、双向剪贴板同步、深/浅色切换、9:41 满电状态栏、Deep Link、动态字体大小、模拟推送、权限管理、App 沙盒 `UserDefaults` 与目录查看、实时 unified logs 抽屉。
 - **Flutter & Xcode 一键构建运行**：`ios_app(action="build_and_run")` 自动识别 `pubspec.yaml` 或 `.xcworkspace`/`.xcodeproj`。
 - **USB 真机支持（WDA）**：通过 `iproxy` 建立 WebDriverAgent 本地回环隧道（控制 + MJPEG）。
 
