@@ -1,0 +1,672 @@
+import crypto from 'node:crypto';
+import type { CacheManager } from './cache.js';
+import type {
+  AgentActionEvent,
+  DeviceInfo,
+  OcrItem,
+  StopCleanResult,
+  StreamStatus,
+  UiNode,
+  UiRow,
+  UiSnapshot,
+  WdaStatus,
+} from './types.js';
+import {
+  axePressButton,
+  axeSwipe,
+  axeTapPoint,
+  axeTypeText,
+  compressUiTree,
+  describeUiRaw,
+  extractUiRows,
+  findNodeByQuery,
+  getDisplayInfo,
+  hitTestNode,
+  isAxeAvailable,
+  type HardwareButton,
+} from './drivers/axe.js';
+import { findOcrMatch, runVisionOcr } from './drivers/ocr.js';
+import {
+  applySimulatorEnv,
+  bootSimulator,
+  buildAndRunProject,
+  captureSimulatorScreenshot,
+  inspectAppStorage,
+  installApp,
+  launchApp,
+  listInstalledApps,
+  listPhysicalDevices,
+  listSimulators,
+  querySimulatorLogs,
+  shutdownSimulator,
+  terminateApp,
+  uninstallApp,
+  type AppStorageReport,
+  type EnvOptions,
+  type InstalledAppInfo,
+  type LogQueryOptions,
+} from './drivers/simctl.js';
+import { WdaDriver } from './drivers/wda.js';
+import { StreamHub } from './stream/stream-hub.js';
+
+export interface SmartTapInput {
+  udid?: string;
+  ref?: string;
+  id?: string;
+  label?: string;
+  ocrText?: string;
+  rowIndex?: number;
+  x?: number;
+  y?: number;
+  matchIndex?: number;
+  holdSec?: number;
+  doubleTap?: boolean;
+  twoFingers?: boolean;
+  isUserAction?: boolean;
+}
+
+export interface SmartTapResult {
+  tapped: { x: number; y: number };
+  method: NonNullable<AgentActionEvent['method']>;
+  matchedLabel?: string;
+  udid: string;
+}
+
+export class IosController {
+  public readonly wda: WdaDriver;
+  public readonly streamHub: StreamHub;
+
+  private selectedUdid: string | null = null;
+  private lastSnapshots = new Map<string, UiSnapshot>();
+  private lastRows = new Map<string, UiRow[]>();
+
+  constructor(
+    public readonly pluginRoot: string,
+    public readonly cache: CacheManager,
+  ) {
+    this.wda = new WdaDriver();
+    this.streamHub = new StreamHub(this.cache, this.wda, {
+      getActiveDevice: () => this.resolveActiveDevice(),
+      onUserTouch: (msg) => this.handleUiCommand(msg),
+    });
+  }
+
+  async init(): Promise<void> {
+    await this.cache.ensureDirs();
+    await this.streamHub.startHttpServer();
+    const dev = await this.resolveActiveDevice().catch(() => null);
+    if (dev) {
+      this.streamHub.setActiveDevice(dev);
+    }
+  }
+
+  async listAllDevices(): Promise<{ simulators: DeviceInfo[]; physical: DeviceInfo[]; activeUdid: string | null }> {
+    const [simulators, physical] = await Promise.all([
+      listSimulators().catch(() => []),
+      listPhysicalDevices(this.cache).catch(() => []),
+    ]);
+
+    // Enrich booted simulators with exact AXe logical display points
+    const hasAxe = await isAxeAvailable();
+    if (hasAxe) {
+      await Promise.all(
+        simulators
+          .filter((s) => s.state === 'Booted')
+          .map(async (sim) => {
+            const disp = await getDisplayInfo(sim.udid);
+            if (disp) {
+              sim.logicalWidth = disp.width;
+              sim.logicalHeight = disp.height;
+              sim.scale = disp.scale;
+            }
+          }),
+      );
+    }
+
+    const active = await this.resolveActiveDeviceFromList([...simulators, ...physical]);
+    return {
+      simulators,
+      physical,
+      activeUdid: active?.udid ?? null,
+    };
+  }
+
+  private async resolveActiveDeviceFromList(all: DeviceInfo[], requestedUdid?: string): Promise<DeviceInfo | null> {
+    if (requestedUdid) {
+      const exact = all.find((d) => d.udid === requestedUdid || d.name.toLowerCase() === requestedUdid.toLowerCase());
+      if (exact) return exact;
+    }
+    if (this.selectedUdid) {
+      const prev = all.find((d) => d.udid === this.selectedUdid && (d.state === 'Booted' || d.state === 'Connected'));
+      if (prev) return prev;
+    }
+    const bootedSim = all.find((d) => d.kind === 'simulator' && d.state === 'Booted');
+    if (bootedSim) return bootedSim;
+    const usb = all.find((d) => d.kind === 'physical');
+    if (usb) return usb;
+    return null;
+  }
+
+  async resolveActiveDevice(requestedUdid?: string): Promise<DeviceInfo | null> {
+    const [sims, phys] = await Promise.all([
+      listSimulators().catch(() => []),
+      listPhysicalDevices(this.cache).catch(() => []),
+    ]);
+    const dev = await this.resolveActiveDeviceFromList([...sims, ...phys], requestedUdid);
+    if (dev && dev.kind === 'simulator' && dev.state === 'Booted') {
+      const disp = await getDisplayInfo(dev.udid).catch(() => null);
+      if (disp) {
+        dev.logicalWidth = disp.width;
+        dev.logicalHeight = disp.height;
+        dev.scale = disp.scale;
+      }
+    }
+    if (dev) {
+      this.selectedUdid = dev.udid;
+      this.streamHub.setActiveDevice(dev);
+    }
+    return dev;
+  }
+
+  async requireDevice(requestedUdid?: string): Promise<DeviceInfo> {
+    const dev = await this.resolveActiveDevice(requestedUdid);
+    if (!dev) {
+      throw new Error('No booted iOS Simulator or connected iPhone found. Boot a simulator first with `ios_devices(action="boot")`.');
+    }
+    return dev;
+  }
+
+  async selectOrBootDevice(action: 'list' | 'boot' | 'shutdown' | 'select', udid?: string, openSimulatorApp = false) {
+    if (action === 'select' && udid) {
+      this.selectedUdid = udid;
+      const dev = await this.resolveActiveDevice(udid);
+      if (dev) this.streamHub.setActiveDevice(dev);
+    } else if (action === 'boot') {
+      let target = udid;
+      if (!target) {
+        const sims = await listSimulators();
+        target = sims.find((s) => s.name.includes('iPhone'))?.udid ?? sims[0]?.udid;
+      }
+      if (!target) throw new Error('No available iOS Simulator found to boot.');
+      await bootSimulator(target, openSimulatorApp);
+      this.selectedUdid = target;
+      this.streamHub.allowResume();
+      await this.resolveActiveDevice(target);
+    } else if (action === 'shutdown') {
+      const dev = await this.resolveActiveDevice(udid);
+      if (dev && dev.kind === 'simulator') {
+        await this.streamHub.stopStreamingOnly();
+        await shutdownSimulator(dev.udid);
+        if (this.selectedUdid === dev.udid) this.selectedUdid = null;
+      }
+    }
+    const listing = await this.listAllDevices();
+    await this.streamHub.broadcastStatus();
+    return listing;
+  }
+
+  async snapshotUi(options?: { udid?: string; includeOcr?: boolean; maxNodes?: number }): Promise<UiSnapshot> {
+    const dev = await this.requireDevice(options?.udid);
+    const hasAxe = await isAxeAvailable();
+
+    let snapshot: UiSnapshot;
+    if (hasAxe && dev.kind === 'simulator') {
+      const raw = await describeUiRaw(dev.udid);
+      snapshot = compressUiTree(dev.udid, raw, { maxNodes: options?.maxNodes ?? 200 });
+    } else {
+      snapshot = {
+        udid: dev.udid,
+        logicalWidth: dev.logicalWidth,
+        logicalHeight: dev.logicalHeight,
+        nodeCount: 0,
+        totalRawNodes: 0,
+        nodes: [],
+      };
+    }
+
+    // Automatically attach Vision OCR when requested OR when accessibility tree is sparse (e.g. Flutter canvas)
+    const shouldOcr = options?.includeOcr === true || (options?.includeOcr !== false && snapshot.nodeCount <= 3);
+    if (shouldOcr) {
+      try {
+        const ocr = await this.captureAndOcr(dev);
+        snapshot.ocrItems = ocr.items;
+        snapshot.logicalWidth = ocr.logicalWidth;
+        snapshot.logicalHeight = ocr.logicalHeight;
+      } catch {
+        // non-fatal if OCR binary unavailable
+      }
+    }
+
+    this.lastSnapshots.set(dev.udid, snapshot);
+    return snapshot;
+  }
+
+  async getUiRows(udid?: string): Promise<{ udid: string; rows: UiRow[] }> {
+    const snapshot = await this.snapshotUi({ udid, includeOcr: false });
+    const rows = extractUiRows(snapshot.nodes);
+    this.lastRows.set(snapshot.udid, rows);
+    return { udid: snapshot.udid, rows };
+  }
+
+  async captureAndOcr(dev: DeviceInfo): Promise<{ items: OcrItem[]; logicalWidth: number; logicalHeight: number; filePath: string }> {
+    const shot = await captureSimulatorScreenshot(dev.udid, this.cache, {
+      format: 'png',
+      bucket: 'ocr',
+      deviceName: dev.name,
+    });
+    const logicalW = dev.logicalWidth || shot.logicalWidth;
+    const logicalH = dev.logicalHeight || shot.logicalHeight;
+    const res = await runVisionOcr(this.pluginRoot, shot.filePath, logicalW, logicalH);
+    return {
+      items: res.items,
+      logicalWidth: res.logicalWidth,
+      logicalHeight: res.logicalHeight,
+      filePath: shot.filePath,
+    };
+  }
+
+  async smartTap(input: SmartTapInput): Promise<SmartTapResult> {
+    const dev = await this.requireDevice(input.udid);
+
+    let x: number | undefined = input.x;
+    let y: number | undefined = input.y;
+    let method: NonNullable<AgentActionEvent['method']> = input.isUserAction ? 'user' : 'coord';
+    let matchedLabel: string | undefined;
+
+    if (typeof input.rowIndex === 'number') {
+      let rows = this.lastRows.get(dev.udid);
+      if (!rows) {
+        const res = await this.getUiRows(dev.udid);
+        rows = res.rows;
+      }
+      const row = rows.find((r) => r.index === input.rowIndex);
+      if (!row) {
+        throw new Error(`Row index ${input.rowIndex} not found (available: 0..${Math.max(0, rows.length - 1)}).`);
+      }
+      x = row.centerX;
+      y = row.centerY;
+      method = 'row';
+      matchedLabel = row.text.slice(0, 60);
+    } else if (input.ref || input.id || input.label) {
+      let snap = this.lastSnapshots.get(dev.udid);
+      // Always refresh snapshot for id/label queries; reuse cached snapshot for @ref unless missing
+      if (!snap || input.id || input.label) {
+        snap = await this.snapshotUi({ udid: dev.udid, includeOcr: false });
+      }
+      const found = findNodeByQuery(snap.nodes, {
+        ref: input.ref,
+        id: input.id,
+        label: input.label,
+        matchIndex: input.matchIndex,
+      });
+
+      if (found) {
+        x = found.centerX;
+        y = found.centerY;
+        method = input.ref ? 'ref' : input.id ? 'id' : 'label';
+        matchedLabel = found.label ?? found.title ?? found.identifier ?? found.ref;
+      } else if (input.label) {
+        // Automatic Vision OCR fallback when accessibility label isn't found!
+        const ocr = await this.captureAndOcr(dev);
+        const match = findOcrMatch(ocr.items, input.label, input.matchIndex ?? 0);
+        if (!match) {
+          throw new Error(`Element "${input.label}" not found in Accessibility Tree or Vision OCR.`);
+        }
+        x = match.centerX;
+        y = match.centerY;
+        method = 'ocr';
+        matchedLabel = match.text;
+      } else {
+        throw new Error(`Element ${input.ref ?? input.id} not found in current UI snapshot.`);
+      }
+    } else if (input.ocrText) {
+      const ocr = await this.captureAndOcr(dev);
+      const match = findOcrMatch(ocr.items, input.ocrText, input.matchIndex ?? 0);
+      if (!match) {
+        throw new Error(`Text "${input.ocrText}" not found by Apple Vision OCR on current screen.`);
+      }
+      x = match.centerX;
+      y = match.centerY;
+      method = 'ocr';
+      matchedLabel = match.text;
+    }
+
+    if (typeof x !== 'number' || typeof y !== 'number') {
+      throw new Error('Provide one of: ref, id, label, ocrText, rowIndex, or (x, y).');
+    }
+
+    if (dev.kind === 'physical' && this.wda.getStatus().connected) {
+      await this.wda.tap(x, y);
+      if (!input.isUserAction) method = 'wda';
+    } else {
+      await axeTapPoint(dev.udid, x, y, {
+        holdSec: input.holdSec,
+        count: input.doubleTap ? 2 : 1,
+        touches: input.twoFingers ? 2 : 1,
+      });
+    }
+
+    this.streamHub.broadcastAgentAction({
+      id: crypto.randomBytes(4).toString('hex'),
+      kind: 'tap',
+      x,
+      y,
+      label: matchedLabel,
+      method,
+      ts: Date.now(),
+    });
+
+    return { tapped: { x, y }, method, matchedLabel, udid: dev.udid };
+  }
+
+  async swipe(input: {
+    udid?: string;
+    direction?: 'up' | 'down' | 'left' | 'right';
+    x1?: number;
+    y1?: number;
+    x2?: number;
+    y2?: number;
+    durationSec?: number;
+    isUserAction?: boolean;
+  }): Promise<{ from: { x: number; y: number }; to: { x: number; y: number }; udid: string }> {
+    const dev = await this.requireDevice(input.udid);
+    const w = dev.logicalWidth || 393;
+    const h = dev.logicalHeight || 852;
+
+    let x1 = input.x1;
+    let y1 = input.y1;
+    let x2 = input.x2;
+    let y2 = input.y2;
+
+    if (input.direction) {
+      const cx = w / 2;
+      const cy = h / 2;
+      if (input.direction === 'up') {
+        // Scroll down (finger moves bottom -> top)
+        x1 = cx; y1 = h * 0.75; x2 = cx; y2 = h * 0.25;
+      } else if (input.direction === 'down') {
+        x1 = cx; y1 = h * 0.28; x2 = cx; y2 = h * 0.78;
+      } else if (input.direction === 'left') {
+        x1 = w * 0.85; y1 = cy; x2 = w * 0.15; y2 = cy;
+      } else if (input.direction === 'right') {
+        x1 = w * 0.15; y1 = cy; x2 = w * 0.85; y2 = cy;
+      }
+    }
+
+    if (x1 === undefined || y1 === undefined || x2 === undefined || y2 === undefined) {
+      throw new Error('Provide either direction (up/down/left/right) or explicit (x1, y1, x2, y2).');
+    }
+
+    const dur = input.durationSec ?? 0.35;
+    if (dev.kind === 'physical' && this.wda.getStatus().connected) {
+      await this.wda.swipe(x1, y1, x2, y2, dur);
+    } else {
+      await axeSwipe(dev.udid, x1, y1, x2, y2, dur);
+    }
+
+    this.streamHub.broadcastAgentAction({
+      id: crypto.randomBytes(4).toString('hex'),
+      kind: 'swipe',
+      x: x1,
+      y: y1,
+      x2,
+      y2,
+      label: input.direction ? `swipe ${input.direction}` : 'swipe',
+      method: input.isUserAction ? 'user' : 'coord',
+      ts: Date.now(),
+    });
+
+    return { from: { x: x1, y: y1 }, to: { x: x2, y: y2 }, udid: dev.udid };
+  }
+
+  async typeOrButton(input: { udid?: string; text?: string; button?: HardwareButton; isUserAction?: boolean }): Promise<string> {
+    const dev = await this.requireDevice(input.udid);
+    const actions: string[] = [];
+
+    if (input.text) {
+      if (dev.kind === 'physical' && this.wda.getStatus().connected) {
+        await this.wda.type(input.text);
+      } else {
+        await axeTypeText(dev.udid, input.text);
+      }
+      actions.push(`typed "${input.text}"`);
+      this.streamHub.broadcastAgentAction({
+        id: crypto.randomBytes(4).toString('hex'),
+        kind: 'type',
+        label: input.text.slice(0, 32),
+        method: input.isUserAction ? 'user' : 'coord',
+        ts: Date.now(),
+      });
+    }
+
+    if (input.button) {
+      if (dev.kind === 'physical' && this.wda.getStatus().connected && input.button === 'home') {
+        await this.wda.home();
+      } else {
+        await axePressButton(dev.udid, input.button);
+      }
+      actions.push(`pressed ${input.button}`);
+      this.streamHub.broadcastAgentAction({
+        id: crypto.randomBytes(4).toString('hex'),
+        kind: 'button',
+        label: input.button,
+        method: input.isUserAction ? 'user' : 'coord',
+        ts: Date.now(),
+      });
+    }
+
+    return actions.join(', ') || 'No action performed';
+  }
+
+  async takeScreenshot(options?: { udid?: string; format?: 'jpeg' | 'png' }) {
+    const dev = await this.requireDevice(options?.udid);
+    if (dev.kind === 'physical' && this.wda.getStatus().connected) {
+      const b64 = await this.wda.screenshotBase64();
+      const buf = Buffer.from(b64, 'base64');
+      const filePath = await this.cache.createFilePath('screenshots', `wda_${dev.udid.slice(0, 8)}`, '.png');
+      const fs = await import('node:fs/promises');
+      await fs.writeFile(filePath, buf);
+      return {
+        udid: dev.udid,
+        filePath,
+        base64: b64,
+        mimeType: 'image/png',
+        logicalWidth: dev.logicalWidth,
+        logicalHeight: dev.logicalHeight,
+      };
+    }
+
+    const format = options?.format ?? 'jpeg';
+    const shot = await captureSimulatorScreenshot(dev.udid, this.cache, {
+      format,
+      bucket: 'screenshots',
+      deviceName: dev.name,
+    });
+    return {
+      udid: dev.udid,
+      filePath: shot.filePath,
+      base64: shot.buffer.toString('base64'),
+      mimeType: format === 'png' ? 'image/png' : 'image/jpeg',
+      logicalWidth: dev.logicalWidth || shot.logicalWidth,
+      logicalHeight: dev.logicalHeight || shot.logicalHeight,
+    };
+  }
+
+  async pickElementAt(x: number, y: number, udid?: string): Promise<{
+    x: number;
+    y: number;
+    node: UiNode | null;
+    ocrHit: OcrItem | null;
+    screenshotPath: string;
+    screenshotBase64: string;
+    device: DeviceInfo;
+  }> {
+    const dev = await this.requireDevice(udid);
+    const snap = await this.snapshotUi({ udid: dev.udid, includeOcr: false });
+    const node = hitTestNode(snap.nodes, x, y);
+    let ocrHit: OcrItem | null = null;
+    if (!node) {
+      try {
+        const ocr = await this.captureAndOcr(dev);
+        ocrHit =
+          ocr.items.find((i) => x >= i.x - 6 && x <= i.x + i.width + 6 && y >= i.y - 6 && y <= i.y + i.height + 6) ??
+          null;
+      } catch {
+        // ignore
+      }
+    }
+    const shot = await this.takeScreenshot({ udid: dev.udid, format: 'jpeg' });
+    return {
+      x: Math.round(x * 10) / 10,
+      y: Math.round(y * 10) / 10,
+      node,
+      ocrHit,
+      screenshotPath: shot.filePath,
+      screenshotBase64: shot.base64,
+      device: dev,
+    };
+  }
+
+  async setEnv(opts: EnvOptions & { udid?: string }): Promise<{ udid: string; applied: string[] }> {
+    const dev = await this.requireDevice(opts.udid);
+    if (dev.kind !== 'simulator') {
+      throw new Error('Environment overrides (dark mode, status bar, push, permissions) are supported on iOS Simulators.');
+    }
+    const applied = await applySimulatorEnv(dev.udid, this.cache, opts);
+    return { udid: dev.udid, applied };
+  }
+
+  async getLogs(opts?: LogQueryOptions & { udid?: string }): Promise<{ udid: string; lines: string[] }> {
+    const dev = await this.requireDevice(opts?.udid);
+    if (dev.kind !== 'simulator') {
+      throw new Error('Unified log query via simctl is supported on iOS Simulators.');
+    }
+    const lines = await querySimulatorLogs(dev.udid, opts);
+    return { udid: dev.udid, lines };
+  }
+
+  async inspectStorage(bundleId: string, udid?: string): Promise<AppStorageReport> {
+    const dev = await this.requireDevice(udid);
+    if (dev.kind !== 'simulator') {
+      throw new Error('App container inspection is supported on iOS Simulators.');
+    }
+    return inspectAppStorage(dev.udid, bundleId);
+  }
+
+  async manageApp(input: {
+    udid?: string;
+    action: 'list' | 'launch' | 'terminate' | 'install' | 'uninstall' | 'build_and_run';
+    bundleId?: string;
+    appPath?: string;
+    projectDir?: string;
+    scheme?: string;
+    flavor?: string;
+    userOnly?: boolean;
+  }): Promise<{ udid: string; summary: string; apps?: InstalledAppInfo[] }> {
+    const dev = await this.requireDevice(input.udid);
+    if (input.action === 'list') {
+      const apps = await listInstalledApps(dev.udid, input.userOnly !== false);
+      return { udid: dev.udid, summary: `Found ${apps.length} apps`, apps };
+    }
+    if (input.action === 'launch') {
+      if (!input.bundleId) throw new Error('bundleId is required for action="launch"');
+      const out = await launchApp(dev.udid, input.bundleId);
+      return { udid: dev.udid, summary: `Launched ${input.bundleId}: ${out}` };
+    }
+    if (input.action === 'terminate') {
+      if (!input.bundleId) throw new Error('bundleId is required for action="terminate"');
+      await terminateApp(dev.udid, input.bundleId);
+      return { udid: dev.udid, summary: `Terminated ${input.bundleId}` };
+    }
+    if (input.action === 'install') {
+      if (!input.appPath) throw new Error('appPath is required for action="install"');
+      await installApp(dev.udid, input.appPath);
+      return { udid: dev.udid, summary: `Installed ${input.appPath}` };
+    }
+    if (input.action === 'uninstall') {
+      if (!input.bundleId) throw new Error('bundleId is required for action="uninstall"');
+      await uninstallApp(dev.udid, input.bundleId);
+      return { udid: dev.udid, summary: `Uninstalled ${input.bundleId}` };
+    }
+    if (input.action === 'build_and_run') {
+      if (!input.projectDir) throw new Error('projectDir is required for action="build_and_run"');
+      const res = await buildAndRunProject(dev.udid, input.projectDir, {
+        scheme: input.scheme,
+        bundleId: input.bundleId,
+        flavor: input.flavor,
+      });
+      return { udid: dev.udid, summary: res.summary };
+    }
+    throw new Error(`Unknown app action: ${String(input.action)}`);
+  }
+
+  async connectWda(options: { udid?: string; wdaPort?: number; mjpegPort?: number }): Promise<WdaStatus> {
+    let targetUdid = options.udid;
+    let targetName: string | undefined;
+    if (!targetUdid) {
+      const phys = await listPhysicalDevices(this.cache);
+      if (phys.length === 0) {
+        throw new Error('No USB-connected physical iPhone/iPad detected via `xcrun devicectl`.');
+      }
+      targetUdid = phys[0].udid;
+      targetName = phys[0].name;
+    }
+    const status = await this.wda.connect({
+      udid: targetUdid,
+      deviceName: targetName,
+      wdaPort: options.wdaPort,
+      mjpegPort: options.mjpegPort,
+    });
+    if (status.connected) {
+      this.selectedUdid = targetUdid;
+      this.streamHub.allowResume();
+      await this.resolveActiveDevice(targetUdid);
+    }
+    await this.streamHub.broadcastStatus();
+    return status;
+  }
+
+  async disconnectWda(): Promise<WdaStatus> {
+    await this.wda.disconnect();
+    await this.streamHub.broadcastStatus();
+    return this.wda.getStatus();
+  }
+
+  async stopAndClean(options?: { shutdownSimulator?: boolean; udid?: string }): Promise<StopCleanResult> {
+    return this.streamHub.stopAllAndClean(options);
+  }
+
+  async getStatus(): Promise<StreamStatus> {
+    return this.streamHub.getStatus();
+  }
+
+  private async handleUiCommand(msg: Record<string, unknown>): Promise<void> {
+    const type = String(msg.type ?? '');
+    if (type === 'touch_tap' && typeof msg.x === 'number' && typeof msg.y === 'number') {
+      await this.smartTap({ x: msg.x, y: msg.y, isUserAction: true });
+    } else if (
+      type === 'touch_swipe' &&
+      typeof msg.x1 === 'number' &&
+      typeof msg.y1 === 'number' &&
+      typeof msg.x2 === 'number' &&
+      typeof msg.y2 === 'number'
+    ) {
+      await this.swipe({
+        x1: msg.x1,
+        y1: msg.y1,
+        x2: msg.x2,
+        y2: msg.y2,
+        durationSec: typeof msg.durationSec === 'number' ? msg.durationSec : 0.25,
+        isUserAction: true,
+      });
+    } else if (type === 'button' && typeof msg.button === 'string') {
+      await this.typeOrButton({ button: msg.button as HardwareButton, isUserAction: true });
+    } else if (type === 'type' && typeof msg.text === 'string') {
+      await this.typeOrButton({ text: msg.text, isUserAction: true });
+    }
+  }
+
+  async dispose(): Promise<void> {
+    await this.streamHub.dispose();
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "name": "agy-ios",
+  "displayName": "AGY iOS Simulator",
+  "version": "1.0.0",
+  "description": "Interactive iOS Simulator & USB iPhone side-pane stream for Antigravity with AXe accessibility tree, Apple Vision OCR tapping, agent cursor overlay, quick debug tools, and one-click stop & cache cleanup.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Open the iOS Simulator side pane and inspect the current screen",
+    "Tap the login button on the iOS Simulator using accessibility or OCR and verify the next screen",
+    "Switch the iOS Simulator to dark mode, capture a screenshot, and check recent error logs"
+  ]
+}

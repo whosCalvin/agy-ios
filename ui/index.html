@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>AGY iOS Simulator</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <div id="app" class="app-shell">
+      <!-- Top Control Header -->
+      <header class="topbar">
+        <div class="device-group">
+          <span id="status-dot" class="status-dot idle" title="连接状态"></span>
+          <select id="device-select" class="device-select" title="切换 iOS 设备"></select>
+          <button id="btn-refresh" class="icon-btn" title="刷新设备与状态" aria-label="刷新">↻</button>
+        </div>
+
+        <!-- Prominent One-Click Stop & Clean Cache Split Button -->
+        <div class="stop-clean-group">
+          <button id="btn-stop-clean" class="danger-pill" title="一键停止所有后台推流/日志/隧道进程并清理插件缓存">
+            <span class="btn-icon">⏹</span>
+            <span>停止并清缓存</span>
+          </button>
+          <button id="btn-stop-menu" class="danger-caret" title="更多关闭与清理选项" aria-label="更多清理选项">▾</button>
+          <div id="stop-menu" class="dropdown hidden">
+            <button id="opt-stop-clean-only" class="dropdown-item">
+              <strong>停止流 + 清理缓存</strong>
+              <span>杀死推流/日志/WDA 进程并清空截图与临时缓存（保留模拟器）</span>
+            </button>
+            <button id="opt-shutdown-clean" class="dropdown-item danger">
+              <strong>关闭模拟器 + 彻底清缓存</strong>
+              <span>停止全部进程、清理缓存并执行 simctl shutdown 释放内存</span>
+            </button>
+            <div class="dropdown-divider"></div>
+            <div id="dropdown-cache-meta" class="dropdown-meta">缓存统计加载中…</div>
+          </div>
+        </div>
+      </header>
+
+      <!-- Toast Banner -->
+      <div id="toast" class="toast hidden" role="status"></div>
+
+      <!-- Main Simulator Viewport -->
+      <main class="stage-wrap">
+        <div id="phone-frame" class="phone-frame">
+          <div id="screen-box" class="screen-box">
+            <img id="live-img" class="live-img hidden" alt="iOS Simulator Screen" draggable="false" />
+            <svg id="cursor-layer" class="cursor-layer" viewBox="0 0 393 852" preserveAspectRatio="none"></svg>
+
+            <!-- Pick Mode Banner -->
+            <div id="pick-banner" class="pick-banner hidden">
+              🎯 拾取模式：点击画面任意位置，将截图与元素信息附带到下一条对话
+            </div>
+
+            <!-- Stopped / Idle Overlay -->
+            <div id="idle-overlay" class="idle-overlay">
+              <div class="idle-icon" id="idle-icon">📱</div>
+              <div class="idle-title" id="idle-title">正在连接 iOS 模拟器…</div>
+              <div class="idle-sub" id="idle-sub">支持实时触控、AXe + Vision OCR 定位、Agent 光标与一键清缓存</div>
+              <div class="idle-actions">
+                <button id="btn-resume" class="primary-btn">▶ 连接并开始实时画面</button>
+                <button id="btn-boot-sim" class="secondary-btn hidden">启动默认 iPhone 模拟器</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </main>
+
+      <!-- Quick Action Toolbar -->
+      <section class="toolbar" aria-label="快捷操作">
+        <button id="btn-home" class="tool-btn" title="Home 键">⌂ Home</button>
+        <button id="btn-pick" class="tool-btn" title="拾取模式：点击屏幕元素附带到对话上下文">🎯 拾取</button>
+        <button id="btn-attach-shot" class="tool-btn" title="截取当前画面附带到下一条对话">📎 附截屏</button>
+        <button id="btn-theme-toggle" class="tool-btn" title="切换模拟器深色/浅色模式">◐ 深/浅</button>
+        <button id="btn-statusbar" class="tool-btn" title="将状态栏设为 9:41 满电干净态">9:41</button>
+        <button id="btn-toggle-type" class="tool-btn" title="输入文本到模拟器">⌨ 输入</button>
+        <button id="btn-toggle-debug" class="tool-btn" title="调试面板（Deep Link / 推送 / 字号 / USB真机）">🛠 调试</button>
+        <button id="btn-toggle-logs" class="tool-btn" title="实时 iOS 系统日志">📜 日志</button>
+      </section>
+
+      <!-- Collapsible Type Input Bar -->
+      <section id="drawer-type" class="drawer hidden">
+        <div class="drawer-row">
+          <input id="input-text" class="text-input" type="text" placeholder="输入中英文文本并按回车发送到当前输入框…" />
+          <button id="btn-send-text" class="primary-btn small">发送</button>
+          <button id="btn-key-enter" class="secondary-btn small" title="回车">↵</button>
+          <button id="btn-key-del" class="secondary-btn small" title="退格">⌫</button>
+        </div>
+      </section>
+
+      <!-- Collapsible Debug Tools Drawer -->
+      <section id="drawer-debug" class="drawer hidden">
+        <div class="drawer-grid">
+          <div class="drawer-block">
+            <label class="field-label">Deep Link / URL</label>
+            <div class="drawer-row">
+              <input id="input-deeplink" class="text-input" type="text" placeholder="myapp://path 或 https://..." />
+              <button id="btn-open-url" class="secondary-btn small">打开</button>
+            </div>
+          </div>
+
+          <div class="drawer-block">
+            <label class="field-label">动态字体大小 (Dynamic Type)</label>
+            <div class="drawer-row">
+              <select id="select-font-size" class="text-input">
+                <option value="large">Large (默认)</option>
+                <option value="small">Small</option>
+                <option value="extra-large">Extra Large</option>
+                <option value="extra-extra-extra-large">XXXL</option>
+                <option value="accessibility-large">无障碍大号</option>
+                <option value="accessibility-extra-extra-extra-large">无障碍超大</option>
+              </select>
+              <button id="btn-apply-font" class="secondary-btn small">应用</button>
+            </div>
+          </div>
+
+          <div class="drawer-block">
+            <label class="field-label">模拟推送通知 (Push)</label>
+            <div class="drawer-row">
+              <input id="input-push-bundle" class="text-input" type="text" placeholder="Bundle ID (如 com.example.app)" />
+              <input id="input-push-body" class="text-input" type="text" placeholder="推送内容" />
+              <button id="btn-send-push" class="secondary-btn small">推送</button>
+            </div>
+          </div>
+
+          <div class="drawer-block">
+            <label class="field-label">USB 真机隧道 (WebDriverAgent via iproxy)</label>
+            <div class="drawer-row">
+              <span id="wda-status-text" class="muted-text">未连接</span>
+              <button id="btn-wda-connect" class="secondary-btn small">连接 USB 真机</button>
+              <button id="btn-wda-disconnect" class="secondary-btn small hidden">断开隧道</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Collapsible Live Log Drawer -->
+      <section id="drawer-logs" class="drawer hidden">
+        <div class="drawer-row">
+          <input id="input-log-process" class="text-input" type="text" placeholder="按进程过滤 (可选，如 Runner)" />
+          <input id="input-log-filter" class="text-input" type="text" placeholder="关键词高亮/过滤" />
+          <button id="btn-log-stream" class="secondary-btn small">开始日志</button>
+          <button id="btn-log-clear" class="secondary-btn small">清空</button>
+        </div>
+        <pre id="log-output" class="log-output">点击“开始日志”监听实时 unified logs…</pre>
+      </section>
+
+      <!-- Compact Footer Status Bar -->
+      <footer class="footer">
+        <span id="footer-device">未选择设备</span>
+        <span id="footer-stats">缓存 0 B · 0 进程</span>
+      </footer>
+    </div>
+
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

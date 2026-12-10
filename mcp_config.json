@@ -1,0 +1,16 @@
+{
+  "mcpServers": {
+    "agy-ios": {
+      "command": "node",
+      "args": [
+        "${PLUGIN_ROOT}/dist/server/index.js",
+        "--data-dir",
+        "${PLUGIN_DATA}"
+      ],
+      "env": {
+        "AGY_IOS_PLUGIN_ROOT": "${PLUGIN_ROOT}",
+        "AGY_IOS_DATA_DIR": "${PLUGIN_DATA}"
+      }
+    }
+  }
+}

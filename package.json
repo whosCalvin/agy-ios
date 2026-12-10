@@ -1,0 +1,32 @@
+{
+  "name": "agy-ios",
+  "version": "1.0.0",
+  "description": "Antigravity-native iOS Simulator & USB iPhone plugin with interactive side-pane live stream, AXe + Vision OCR targeting, debugging toolbar, and one-click stop & cache cleanup.",
+  "type": "module",
+  "private": false,
+  "license": "MIT",
+  "scripts": {
+    "build:swift": "mkdir -p bin && swiftc -O swift/vision-ocr.swift -o bin/vision-ocr",
+    "build:server": "tsc -p tsconfig.server.json",
+    "build:ui": "vite build --config vite.config.ts",
+    "build": "npm run build:swift && npm run build:ui && npm run build:server",
+    "dev:ui": "vite --config vite.config.ts",
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.server.json --noEmit && tsc -p tsconfig.ui.json --noEmit",
+    "install:plugin": "bash scripts/install-plugin.sh"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/ext-apps": "^2.0.4",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "ws": "^8.18.0",
+    "zod": "^4.2.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.0",
+    "@types/ws": "^8.18.0",
+    "typescript": "^5.8.2",
+    "vite": "^6.2.0",
+    "vite-plugin-singlefile": "^2.2.0",
+    "vitest": "^3.0.8"
+  }
+}
