@@ -28,9 +28,12 @@ export class CacheManager {
   async createFilePath(bucket: CacheBucket, prefix: string, ext: string): Promise<string> {
     await this.ensureDirs();
     const safePrefix = prefix.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 40);
-    const id = crypto.randomBytes(4).toString('hex');
+    const id = crypto.randomBytes(2).toString('hex');
     const cleanExt = ext.startsWith('.') ? ext : `.${ext}`;
-    return path.join(this.cacheDir, bucket, `${safePrefix}_${Date.now()}_${id}${cleanExt}`);
+    const d = new Date();
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const stamp = `${pad(d.getHours())}-${pad(d.getMinutes())}-${pad(d.getSeconds())}`;
+    return path.join(this.cacheDir, bucket, `${safePrefix}_${stamp}_${id}${cleanExt}`);
   }
 
   async getStats(): Promise<CacheStats> {

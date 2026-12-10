@@ -148,15 +148,23 @@ async function main() {
           ],
         };
       }
-      return {
-        contents: [
-          {
-            uri: uri.href,
-            mimeType: stored.mimeType,
-            blob: stored.base64,
-          },
-        ],
-      };
+      const contents: Array<
+        { uri: string; mimeType: string; blob: string } | { uri: string; mimeType: string; text: string }
+      > = [
+        {
+          uri: uri.href,
+          mimeType: stored.mimeType,
+          blob: stored.base64,
+        },
+      ];
+      if (stored.metadataText) {
+        contents.push({
+          uri: uri.href,
+          mimeType: 'text/plain',
+          text: stored.metadataText,
+        });
+      }
+      return { contents };
     },
   );
 
@@ -499,6 +507,7 @@ async function main() {
           structuredContent: {
             resourceId: shot.resourceId,
             resourceUri,
+            fileName: shot.fileName,
             filePath: shot.filePath,
             mimeType: shot.mimeType,
             logicalWidth: shot.logicalWidth,
@@ -929,7 +938,9 @@ async function main() {
           ocrHit: picked.ocrHit,
           screenshotId: picked.screenshotId,
           screenshotUri: `ios-screenshot://${picked.screenshotId}`,
+          fileName: picked.fileName,
           screenshotPath: picked.screenshotPath,
+          summary: picked.summary,
           device: picked.device,
         });
       } catch (err) {

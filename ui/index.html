@@ -91,6 +91,12 @@
 
       <!-- Bottom Control Deck: 3 Clear, Self-Explanatory Tiers -->
       <section class="control-deck" aria-label="控制面板">
+        <!-- Staged Attachments Summary Bar (shown only when >=1 screenshot/component is staged) -->
+        <div id="staged-bar" class="staged-bar hidden">
+          <span id="staged-count" class="staged-count">已附带 0 项到对话框</span>
+          <button id="btn-clear-staged" class="staged-clear-btn" title="清空当前附带到对话框的所有截屏与组件">清空附件</button>
+        </div>
+
         <!-- Tier 1: AI Collaboration (Primary Actions) -->
         <div class="deck-row ai-row">
           <button

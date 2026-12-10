@@ -549,6 +549,38 @@ button:disabled {
   grid-template-columns: 1fr;
 }
 
+.staged-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--accent-bg);
+  border: 1px solid var(--accent-border);
+  font-size: 11px;
+}
+.staged-count {
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.staged-clear-btn {
+  flex-shrink: 0;
+  background: transparent;
+  border: 1px solid var(--border-primary);
+  border-radius: 5px;
+  padding: 1px 7px;
+  font-size: 10.5px;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.staged-clear-btn:hover {
+  color: var(--text-primary);
+  background: var(--bg-tertiary);
+}
+
 .hw-row {
   grid-template-columns: repeat(4, minmax(0, 1fr));
 }

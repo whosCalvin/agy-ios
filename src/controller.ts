@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import path from 'node:path';
 import type { CacheManager } from './cache.js';
 import type {
   AgentActionEvent,
@@ -93,7 +94,10 @@ export class IosController {
   private lastTapPoint: { x: number; y: number } | null = null;
   private lastSnapshots = new Map<string, UiSnapshot>();
   private lastRows = new Map<string, UiRow[]>();
-  private screenshotStore = new Map<string, { base64: string; mimeType: string; filePath: string; ts: number }>();
+  private screenshotStore = new Map<
+    string,
+    { base64: string; mimeType: string; filePath: string; fileName: string; metadataText?: string; ts: number }
+  >();
 
   invalidateDeviceCache(): void {
     this.cachedDevice = null;
@@ -101,7 +105,9 @@ export class IosController {
 
   getStoredScreenshot(id: string) {
     if (id === 'latest') {
-      let latest: { base64: string; mimeType: string; filePath: string; ts: number } | undefined;
+      let latest:
+        | { base64: string; mimeType: string; filePath: string; fileName: string; metadataText?: string; ts: number }
+        | undefined;
       for (const v of this.screenshotStore.values()) {
         if (!latest || v.ts > latest.ts) latest = v;
       }
@@ -110,14 +116,27 @@ export class IosController {
     return this.screenshotStore.get(id) ?? null;
   }
 
-  private rememberScreenshot(base64: string, mimeType: string, filePath: string): string {
+  private rememberScreenshot(
+    base64: string,
+    mimeType: string,
+    filePath: string,
+    metadataText?: string,
+  ): { id: string; fileName: string } {
+    const fileName = path.basename(filePath);
     const id = `shot_${Date.now().toString(36)}_${crypto.randomBytes(2).toString('hex')}`;
-    this.screenshotStore.set(id, { base64, mimeType, filePath, ts: Date.now() });
-    if (this.screenshotStore.size > 12) {
+    this.screenshotStore.set(id, { base64, mimeType, filePath, fileName, metadataText, ts: Date.now() });
+    if (this.screenshotStore.size > 30) {
       const oldestKey = this.screenshotStore.keys().next().value;
       if (oldestKey) this.screenshotStore.delete(oldestKey);
     }
-    return id;
+    return { id, fileName };
+  }
+
+  attachScreenshotMetadata(id: string, metadataText: string): void {
+    const entry = this.screenshotStore.get(id);
+    if (entry) {
+      entry.metadataText = metadataText;
+    }
   }
 
   constructor(
@@ -550,15 +569,17 @@ export class IosController {
     if (!fullRes && (options?.format ?? 'jpeg') === 'jpeg' && dev.kind === 'simulator') {
       const liveBuf = this.streamHub.getLatestFrameBuffer(1500);
       if (liveBuf) {
-        const filePath = await this.cache.createFilePath('screenshots', `fast_${dev.udid.slice(0, 8)}`, '.jpg');
+        const filePath = await this.cache.createFilePath('screenshots', 'ios', '.jpg');
         const fs = await import('node:fs/promises');
         await fs.writeFile(filePath, liveBuf);
         void this.cache.pruneBucket('screenshots', 50);
         const base64 = liveBuf.toString('base64');
-        const resourceId = this.rememberScreenshot(base64, 'image/jpeg', filePath);
+        const meta = `[iOS Simulator Screenshot]\nDevice: ${dev.name} (${dev.runtime}, ${dev.logicalWidth}x${dev.logicalHeight}pt)\nFile: ${filePath}`;
+        const stored = this.rememberScreenshot(base64, 'image/jpeg', filePath, meta);
         return {
           udid: dev.udid,
-          resourceId,
+          resourceId: stored.id,
+          fileName: stored.fileName,
           filePath,
           base64,
           mimeType: 'image/jpeg',
@@ -573,13 +594,15 @@ export class IosController {
     if (dev.kind === 'physical' && this.wda.getStatus().connected) {
       const b64 = await this.wda.screenshotBase64();
       const buf = Buffer.from(b64, 'base64');
-      const filePath = await this.cache.createFilePath('screenshots', `wda_${dev.udid.slice(0, 8)}`, '.png');
+      const filePath = await this.cache.createFilePath('screenshots', 'ios', '.png');
       const fs = await import('node:fs/promises');
       await fs.writeFile(filePath, buf);
-      const resourceId = this.rememberScreenshot(b64, 'image/png', filePath);
+      const meta = `[iOS Device Screenshot]\nDevice: ${dev.name} (${dev.runtime}, ${dev.logicalWidth}x${dev.logicalHeight}pt)\nFile: ${filePath}`;
+      const stored = this.rememberScreenshot(b64, 'image/png', filePath, meta);
       return {
         udid: dev.udid,
-        resourceId,
+        resourceId: stored.id,
+        fileName: stored.fileName,
         filePath,
         base64: b64,
         mimeType: 'image/png',
@@ -614,15 +637,19 @@ export class IosController {
 
     const base64 = finalBuf.toString('base64');
     const mimeType = format === 'png' ? 'image/png' : 'image/jpeg';
-    const resourceId = this.rememberScreenshot(base64, mimeType, shot.filePath);
+    const lw = dev.logicalWidth || shot.logicalWidth;
+    const lh = dev.logicalHeight || shot.logicalHeight;
+    const meta = `[iOS Simulator Screenshot]\nDevice: ${dev.name} (${dev.runtime}, ${lw}x${lh}pt)\nFile: ${shot.filePath}`;
+    const stored = this.rememberScreenshot(base64, mimeType, shot.filePath, meta);
     return {
       udid: dev.udid,
-      resourceId,
+      resourceId: stored.id,
+      fileName: stored.fileName,
       filePath: shot.filePath,
       base64,
       mimeType,
-      logicalWidth: dev.logicalWidth || shot.logicalWidth,
-      logicalHeight: dev.logicalHeight || shot.logicalHeight,
+      logicalWidth: lw,
+      logicalHeight: lh,
       bytes: finalBuf.length,
       mode,
     };
@@ -689,8 +716,10 @@ export class IosController {
     node: UiNode | null;
     ocrHit: OcrItem | null;
     screenshotId: string;
+    fileName: string;
     screenshotPath: string;
     screenshotBase64: string;
+    summary: string;
     device: DeviceInfo;
   }> {
     const dev = await this.requireDevice(udid);
@@ -708,14 +737,31 @@ export class IosController {
       }
     }
     const shot = await this.takeScreenshot({ udid: dev.udid, format: 'jpeg' });
+    const rx = Math.round(x * 10) / 10;
+    const ry = Math.round(y * 10) / 10;
+    const summary = [
+      `[iOS Simulator Selected Element]`,
+      `Device: ${dev.name} (${dev.runtime}, ${dev.logicalWidth}x${dev.logicalHeight}pt)`,
+      `Tap Point: (${rx}, ${ry})`,
+      node
+        ? `Accessibility Node: ${node.ref} ${node.type} label=${JSON.stringify(node.label ?? '')} id=${JSON.stringify(node.identifier ?? '')} frame=[${node.x},${node.y},${node.width}x${node.height}]`
+        : ocrHit
+          ? `Vision OCR Text: "${ocrHit.text}"`
+          : `No accessibility node at point (coordinates only)`,
+      `Screenshot File: ${shot.filePath}`,
+    ].join('\n');
+    this.attachScreenshotMetadata(shot.resourceId, summary);
+
     return {
-      x: Math.round(x * 10) / 10,
-      y: Math.round(y * 10) / 10,
+      x: rx,
+      y: ry,
       node,
       ocrHit,
       screenshotId: shot.resourceId,
+      fileName: shot.fileName,
       screenshotPath: shot.filePath,
       screenshotBase64: shot.base64,
+      summary,
       device: dev,
     };
   }

@@ -98,6 +98,9 @@ const elBtnResume = $<HTMLButtonElement>('btn-resume');
 const elBtnBootSim = $<HTMLButtonElement>('btn-boot-sim');
 
 // Tier 1 & Tier 2
+const elStagedBar = $<HTMLDivElement>('staged-bar');
+const elStagedCount = $<HTMLSpanElement>('staged-count');
+const elBtnClearStaged = $<HTMLButtonElement>('btn-clear-staged');
 const elBtnAttachShot = $<HTMLButtonElement>('btn-attach-shot');
 const elBtnPick = $<HTMLButtonElement>('btn-pick');
 const elBtnHome = $<HTMLButtonElement>('btn-home');
@@ -186,6 +189,54 @@ let hasHydratedFromServer = false;
 let logRenderScheduled = false;
 let toastTimer: number | null = null;
 let logBuffer: string[] = [];
+
+type StagedContextBlock = {
+  type: 'resource_link';
+  uri: string;
+  name: string;
+  title: string;
+  description?: string;
+  mimeType: string;
+};
+let stagedContextBlocks: StagedContextBlock[] = [];
+const MAX_STAGED_ITEMS = 12;
+
+function renderStagedBar() {
+  if (stagedContextBlocks.length === 0) {
+    elStagedBar.classList.add('hidden');
+    return;
+  }
+  elStagedBar.classList.remove('hidden');
+  const latest = stagedContextBlocks[stagedContextBlocks.length - 1]?.title ?? '';
+  elStagedCount.textContent =
+    stagedContextBlocks.length === 1
+      ? `已附带 1 项：${latest}`
+      : `已附带 ${stagedContextBlocks.length} 项（最新：${latest}）`;
+}
+
+async function appendStagedContextBlock(block: StagedContextBlock): Promise<boolean> {
+  const caps = app.getHostCapabilities();
+  if (!caps?.updateModelContext) return false;
+  stagedContextBlocks.push(block);
+  if (stagedContextBlocks.length > MAX_STAGED_ITEMS) {
+    stagedContextBlocks = stagedContextBlocks.slice(-MAX_STAGED_ITEMS);
+  }
+  await app.updateModelContext({ content: stagedContextBlocks });
+  renderStagedBar();
+  return true;
+}
+
+async function clearStagedContext(silent = false): Promise<void> {
+  stagedContextBlocks = [];
+  renderStagedBar();
+  const caps = app.getHostCapabilities();
+  if (caps?.updateModelContext) {
+    await app.updateModelContext({ content: [] }).catch(() => undefined);
+  }
+  if (!silent) {
+    showToast('已清空附带到对话框的截屏与组件', 'info', 2000);
+  }
+}
 
 /**
  * Unified MCP tool caller that ALWAYS inspects `res.isError` (MCP SDK resolves Promises even on tool errors!).
@@ -774,6 +825,7 @@ async function performStopAndClean(shutdownSimulator: boolean) {
 
   // Instant optimistic UI update (< 16ms): kill local stream display, turn dot amber, clear running badges immediately!
   stopFallbackPolling();
+  void clearStagedContext(true);
   if (currentStatus) {
     currentStatus = { ...currentStatus, state: 'stopped', manuallyStopped: true, activeProcesses: [] };
   }
@@ -878,42 +930,25 @@ elScreenBox.addEventListener('pointerup', async (ev) => {
         ocrHit?: { text: string } | null;
         screenshotId: string;
         screenshotUri: string;
+        fileName?: string;
         screenshotPath: string;
+        summary?: string;
         device: DeviceInfo;
       } | undefined;
       if (sc) {
         const label = sc.node?.label || sc.node?.identifier || sc.ocrHit?.text || `(${sc.x}, ${sc.y})`;
-        const summary = [
-          `[iOS Simulator Selected Element]`,
-          `Device: ${sc.device.name} (${sc.device.runtime}, ${sc.device.logicalWidth}x${sc.device.logicalHeight}pt)`,
-          `Tap Point: (${sc.x}, ${sc.y})`,
-          sc.node
-            ? `Accessibility Node: ${sc.node.ref} ${sc.node.type} label=${JSON.stringify(sc.node.label ?? '')} id=${JSON.stringify(sc.node.identifier ?? '')} frame=[${sc.node.x},${sc.node.y},${sc.node.width}x${sc.node.height}]`
-            : sc.ocrHit
-              ? `Vision OCR Text: "${sc.ocrHit.text}"`
-              : `No accessibility node at point (coordinates only)`,
-          `Screenshot File: ${sc.screenshotPath}`,
-        ].join('\n');
-
-        const caps = app.getHostCapabilities();
-        if (caps?.updateModelContext) {
-          await app.updateModelContext({
-            content: [
-              {
-                type: 'text',
-                text: summary,
-                _meta: { 'com.google.antigravity/ui': { label: `iOS 组件: ${label}` } },
-              },
-              {
-                type: 'resource_link',
-                uri: sc.screenshotUri,
-                name: `${sc.screenshotId}.jpg`,
-                title: `iOS 截屏 (${sc.device.name})`,
-                mimeType: 'image/jpeg',
-              },
-            ],
-          });
-          showToast(`已将组件「${label}」和当前截屏挂到下一条对话，直接输入问题即可`, 'success', 4500);
+        const fileName = sc.fileName || sc.screenshotPath.split('/').pop() || `${sc.screenshotId}.jpg`;
+        const pillTitle = label ? `${label} · ${fileName}` : fileName;
+        const attached = await appendStagedContextBlock({
+          type: 'resource_link',
+          uri: sc.screenshotUri,
+          name: fileName,
+          title: pillTitle,
+          description: sc.summary || `Selected iOS element ${label} at (${sc.x}, ${sc.y})`,
+          mimeType: 'image/jpeg',
+        });
+        if (attached) {
+          showToast(`已附带「${pillTitle}」（当前共 ${stagedContextBlocks.length} 项，可继续叠加）`, 'success', 3800);
         } else {
           showToast(`已识别组件「${label}」(${sc.x}, ${sc.y})`, 'success');
         }
@@ -1067,6 +1102,8 @@ elBtnPickCancel.addEventListener('click', (e) => {
   setPickMode(false);
 });
 
+elBtnClearStaged.addEventListener('click', () => void clearStagedContext(false));
+
 elBtnAttachShot.addEventListener('click', async () => {
   elBtnAttachShot.disabled = true;
   try {
@@ -1074,32 +1111,27 @@ elBtnAttachShot.addEventListener('click', async () => {
     const sc = res.structuredContent as {
       resourceId?: string;
       resourceUri?: string;
+      fileName?: string;
       filePath?: string;
       mimeType?: string;
       logicalWidth?: number;
       logicalHeight?: number;
     } | undefined;
-    const caps = app.getHostCapabilities();
-    if (caps?.updateModelContext && sc?.resourceUri) {
-      await app.updateModelContext({
-        content: [
-          {
-            type: 'resource_link',
-            uri: sc.resourceUri,
-            name: `${sc.resourceId ?? 'screenshot'}.jpg`,
-            title: `iOS 截屏 (${currentStatus?.activeDevice?.name ?? 'Simulator'})`,
-            mimeType: sc.mimeType ?? 'image/jpeg',
-          },
-          {
-            type: 'text',
-            text: `[iOS Simulator Screenshot]\nDevice: ${currentStatus?.activeDevice?.name ?? 'Simulator'} (${sc.logicalWidth}x${sc.logicalHeight}pt)\nFile: ${sc.filePath ?? ''}`,
-            _meta: { 'com.google.antigravity/ui': { label: '截屏路径信息' } },
-          },
-        ],
+    if (sc?.resourceUri) {
+      const fileName = sc.fileName || sc.filePath?.split('/').pop() || `${sc.resourceId ?? 'ios'}.jpg`;
+      const attached = await appendStagedContextBlock({
+        type: 'resource_link',
+        uri: sc.resourceUri,
+        name: fileName,
+        title: fileName,
+        description: `iOS screenshot (${currentStatus?.activeDevice?.name ?? 'Simulator'}, ${sc.logicalWidth}x${sc.logicalHeight}pt) -> ${sc.filePath ?? ''}`,
+        mimeType: sc.mimeType ?? 'image/jpeg',
       });
-      showToast('已将当前截屏挂到下一条对话的上下文附件，直接打字提问即可', 'success', 4500);
-    } else {
-      showToast(`已保存截屏到缓存: ${sc?.filePath ?? ''}`, 'success');
+      if (attached) {
+        showToast(`已附带「${fileName}」（当前共 ${stagedContextBlocks.length} 项，可继续截取叠加）`, 'success', 3800);
+      } else {
+        showToast(`已保存截屏到缓存: ${fileName}`, 'success');
+      }
     }
     await refreshStatus();
   } catch (err) {
