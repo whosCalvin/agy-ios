@@ -64,6 +64,66 @@ export async function listSimulators(): Promise<DeviceInfo[]> {
   return devices;
 }
 
+export interface RawDevicectlDevice {
+  identifier?: string;
+  visibilityClass?: string;
+  hardwareProperties?: {
+    udid?: string;
+    marketingName?: string;
+    deviceType?: string;
+    reality?: string;
+  };
+  deviceProperties?: { name?: string; osVersionNumber?: string };
+  connectionProperties?: { transportType?: string; tunnelState?: string };
+}
+
+/**
+ * Pure filter for Xcode `devicectl list devices` entries.
+ * Xcode 27+ includes simulated devices (`reality: "simulated"`, `transportType: "sameMachine"`)
+ * and offline paired phones (`tunnelState: "unavailable" | "disconnected"`).
+ * Only genuinely connected physical iPhones/iPads should appear here.
+ */
+export function filterConnectedPhysicalDevices(raw: RawDevicectlDevice[]): DeviceInfo[] {
+  const out: DeviceInfo[] = [];
+  for (const d of raw) {
+    const udid = d.hardwareProperties?.udid ?? d.identifier;
+    if (!udid) continue;
+
+    // Exclude simulators reported by Xcode 27 devicectl
+    const reality = (d.hardwareProperties?.reality ?? '').toLowerCase();
+    const visibility = (d.visibilityClass ?? '').toLowerCase();
+    const transport = (d.connectionProperties?.transportType ?? '').toLowerCase();
+    if (reality && reality !== 'physical') continue;
+    if (visibility === 'simulators' || transport === 'samemachine') continue;
+
+    // Only iPhone / iPad
+    const type = (d.hardwareProperties?.deviceType ?? '').toLowerCase();
+    if (type && !type.includes('iphone') && !type.includes('ipad')) continue;
+
+    // Only actively connected devices (not offline historical paired devices)
+    const tunnelState = (d.connectionProperties?.tunnelState ?? '').toLowerCase();
+    const isActivelyConnected =
+      tunnelState === 'connected' ||
+      tunnelState === 'available' ||
+      (transport === 'wired' && tunnelState !== 'unavailable' && tunnelState !== 'disconnected');
+    if (!isActivelyConnected) continue;
+
+    const osVersion = d.deviceProperties?.osVersionNumber ?? '';
+    out.push({
+      kind: 'physical',
+      udid,
+      name: d.deviceProperties?.name ?? d.hardwareProperties?.marketingName ?? 'iPhone',
+      state: 'Connected',
+      runtime: osVersion ? `iOS ${osVersion} (USB)` : 'iOS (USB)',
+      osVersion,
+      logicalWidth: 393,
+      logicalHeight: 852,
+      scale: 3,
+    });
+  }
+  return out;
+}
+
 export async function listPhysicalDevices(cache: CacheManager): Promise<DeviceInfo[]> {
   const tmpJson = await cache.createFilePath('temp', 'devicectl', '.json');
   try {
@@ -74,41 +134,8 @@ export async function listPhysicalDevices(cache: CacheManager): Promise<DeviceIn
     );
     if (res.exitCode !== 0) return [];
     const content = await fs.readFile(tmpJson, 'utf8');
-    const data = JSON.parse(content) as {
-      result?: {
-        devices?: Array<{
-          identifier?: string;
-          hardwareProperties?: { udid?: string; marketingName?: string; deviceType?: string };
-          deviceProperties?: { name?: string; osVersionNumber?: string };
-          connectionProperties?: { transportType?: string; tunnelState?: string };
-        }>;
-      };
-    };
-    const raw = data.result?.devices ?? [];
-    const out: DeviceInfo[] = [];
-    for (const d of raw) {
-      const udid = d.hardwareProperties?.udid ?? d.identifier;
-      if (!udid) continue;
-      const type = (d.hardwareProperties?.deviceType ?? '').toLowerCase();
-      if (type && !type.includes('iphone') && !type.includes('ipad')) continue;
-      const transport = d.connectionProperties?.transportType ?? '';
-      const tunnelState = d.connectionProperties?.tunnelState ?? '';
-      if (!transport && tunnelState === 'unavailable') continue;
-
-      const osVersion = d.deviceProperties?.osVersionNumber ?? '';
-      out.push({
-        kind: 'physical',
-        udid,
-        name: d.deviceProperties?.name ?? d.hardwareProperties?.marketingName ?? 'iPhone',
-        state: 'Connected',
-        runtime: osVersion ? `iOS ${osVersion} (USB)` : 'iOS (USB)',
-        osVersion,
-        logicalWidth: 393,
-        logicalHeight: 852,
-        scale: 3,
-      });
-    }
-    return out;
+    const data = JSON.parse(content) as { result?: { devices?: RawDevicectlDevice[] } };
+    return filterConnectedPhysicalDevices(data.result?.devices ?? []);
   } catch {
     return [];
   } finally {
@@ -134,6 +161,14 @@ export async function shutdownSimulator(udid: string): Promise<boolean> {
     return true;
   }
   throw new Error(`Failed to shutdown simulator ${udid}: ${res.stderr}`);
+}
+
+export async function shutdownAllSimulators(): Promise<number> {
+  const sims = await listSimulators().catch(() => []);
+  const booted = sims.filter((s) => s.state === 'Booted');
+  if (booted.length === 0) return 0;
+  await runExec('xcrun', ['simctl', 'shutdown', 'all'], { allowFailure: true, timeoutMs: 25_000 });
+  return booted.length;
 }
 
 export async function captureSimulatorScreenshot(

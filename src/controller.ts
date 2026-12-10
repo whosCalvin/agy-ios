@@ -177,8 +177,8 @@ export class IosController {
       if (exact) return exact;
     }
     if (this.selectedUdid) {
-      const prev = all.find((d) => d.udid === this.selectedUdid && (d.state === 'Booted' || d.state === 'Connected'));
-      if (prev) return prev;
+      const prev = all.find((d) => d.udid === this.selectedUdid);
+      if (prev && (prev.state === 'Booted' || prev.state === 'Connected')) return prev;
     }
     const bootedSim = all.find((d) => d.kind === 'simulator' && d.state === 'Booted');
     if (bootedSim) return bootedSim;
@@ -925,9 +925,10 @@ export class IosController {
     return this.wda.getStatus();
   }
 
-  async stopAndClean(options?: { shutdownSimulator?: boolean; udid?: string }): Promise<StopCleanResult> {
+  async stopAndClean(options?: { shutdownSimulator?: boolean; shutdownAll?: boolean; udid?: string }): Promise<StopCleanResult> {
     this.screenshotStore.clear();
     this.invalidateDeviceCache();
+    this.selectedUdid = null;
     return this.streamHub.stopAllAndClean(options);
   }
 

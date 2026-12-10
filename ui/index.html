@@ -19,21 +19,21 @@
         </div>
 
         <div class="stop-clean-group">
-          <button id="btn-stop-clean" class="danger-pill" title="立即停止后台推流、日志与隧道进程，并清空插件缓存">
+          <button id="btn-stop-clean" class="danger-pill" title="彻底关闭所有运行中的模拟器、停掉全部后台进程并清空插件缓存">
             <svg class="ic" viewBox="0 0 24 24"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></svg>
             <span>关闭并清缓存</span>
           </button>
-          <button id="btn-stop-menu" class="danger-caret" title="选择清理范围" aria-label="清理选项">
+          <button id="btn-stop-menu" class="danger-caret" title="选择关闭范围" aria-label="关闭选项">
             <svg class="ic-xs" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></svg>
           </button>
           <div id="stop-menu" class="dropdown hidden">
-            <button id="opt-stop-clean-only" class="dropdown-item">
-              <strong>停止推流并清理缓存</strong>
-              <span>停掉后台画面流、日志与 WDA 隧道并清空缓存，保留模拟器运行</span>
-            </button>
             <button id="opt-shutdown-clean" class="dropdown-item danger">
-              <strong>关闭模拟器并彻底清理</strong>
-              <span>停止全部后台进程、清空缓存，并关闭当前模拟器释放内存</span>
+              <strong>关闭全部模拟器并清缓存</strong>
+              <span>彻底关掉所有运行中的模拟器、停掉后台进程并清空全部缓存</span>
+            </button>
+            <button id="opt-stop-clean-only" class="dropdown-item">
+              <strong>仅暂停画面并清缓存（保留模拟器）</strong>
+              <span>仅停掉推流、日志与隧道并清空缓存，保留模拟器在后台运行</span>
             </button>
             <div class="dropdown-divider"></div>
             <div id="dropdown-cache-meta" class="dropdown-meta">缓存统计加载中…</div>

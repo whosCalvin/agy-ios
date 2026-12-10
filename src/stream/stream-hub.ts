@@ -10,6 +10,7 @@ import {
   captureSimulatorScreenshot,
   readHostMacClipboard,
   readSimulatorClipboard,
+  shutdownAllSimulators,
   shutdownSimulator,
   writeHostMacClipboard,
   writeSimulatorClipboard,
@@ -762,12 +763,12 @@ export class StreamHub {
 
   /**
    * One-click Stop & Clean Cache:
-   * - Stops all live stream, log stream, and WDA tunnel processes
+   * - Stops all live stream, log stream, axe serve, auto-clipboard, and WDA tunnel processes
    * - Clears in-memory frame buffer & disconnects MJPEG responses cleanly
    * - Wipes plugin cache directory (screenshots, OCR temp PNGs, logs, temp)
-   * - Optionally shuts down the active iOS Simulator
+   * - Optionally shuts down ALL booted iOS Simulators (or a specific udid) so zero "[运行中]" devices remain!
    */
-  async stopAllAndClean(options?: { shutdownSimulator?: boolean; udid?: string }): Promise<StopCleanResult> {
+  async stopAllAndClean(options?: { shutdownSimulator?: boolean; shutdownAll?: boolean; udid?: string }): Promise<StopCleanResult> {
     this.manuallyStopped = true;
     this.lastError = undefined;
     this.clearIdleTimer();
@@ -806,29 +807,35 @@ export class StreamHub {
     const { freedBytes, deletedFiles } = await this.cache.cleanAll();
 
     let simShutdown = false;
+    let shutdownCount = 0;
     const targetUdid = options?.udid ?? this.activeDevice?.udid;
-    if (options?.shutdownSimulator && targetUdid && this.activeDevice?.kind !== 'physical') {
+    if (options?.shutdownSimulator || options?.shutdownAll) {
       try {
-        simShutdown = await shutdownSimulator(targetUdid);
-        if (simShutdown) {
-          stoppedProcesses.push(`simulator:${this.activeDevice?.name ?? targetUdid}`);
-          this.activeDevice = null;
+        if (options?.udid && !options?.shutdownAll) {
+          simShutdown = await shutdownSimulator(options.udid);
+          shutdownCount = simShutdown ? 1 : 0;
+          if (simShutdown) stoppedProcesses.push(`simulator:${options.udid.slice(0, 8)}`);
+        } else {
+          shutdownCount = await shutdownAllSimulators();
+          simShutdown = shutdownCount > 0;
+          if (simShutdown) stoppedProcesses.push(`simulators(${shutdownCount})`);
         }
+        this.activeDevice = null;
       } catch (err) {
         this.lastError = String(err);
       }
     }
 
     const parts: string[] = [];
+    if (shutdownCount > 0) {
+      parts.push(`已关闭 ${shutdownCount} 台运行中的模拟器`);
+    }
     parts.push(
       stoppedProcesses.length > 0
-        ? `已停止 ${stoppedProcesses.length} 个后台进程 (${stoppedProcesses.join(', ')})`
-        : '无运行中的后台流进程',
+        ? `已停止 ${stoppedProcesses.length} 个后台进程`
+        : '无运行中的后台进程',
     );
     parts.push(`已清理 ${deletedFiles} 个缓存文件 (${formatBytes(freedBytes)})`);
-    if (simShutdown) {
-      parts.push('已关闭当前 iOS 模拟器');
-    }
 
     await this.broadcastStatus();
 

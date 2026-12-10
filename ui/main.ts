@@ -175,6 +175,7 @@ let fallbackPollTimer: number | null = null;
 let statusPollTimer: number | null = null;
 let useMcpFrameFallback = false;
 let pickMode = false;
+let pendingSelectedUdid: string | null = null;
 let toastTimer: number | null = null;
 let logBuffer: string[] = [];
 
@@ -271,17 +272,32 @@ function setIdleState(mode: 'stopped' | 'no-device' | 'connecting' | 'live', det
   pendingFrameBlob = null;
 
   if (mode === 'stopped') {
+    const picked = [...allDevices.simulators, ...allDevices.physical].find(
+      (d) => d.udid === (pendingSelectedUdid || elDeviceSelect.value),
+    );
     elIdleIcon.innerHTML = ICON_POWER;
-    elIdleTitle.textContent = '已停止后台服务并清理缓存';
-    elIdleSub.textContent = detail || '所有推流、日志和隧道进程已退出，缓存已清空。需要时点击下方重新连接。';
+    if (picked) {
+      const running = picked.state === 'Booted' || picked.state === 'Connected';
+      elIdleTitle.textContent = running
+        ? `已暂停（当前选中 ${picked.name}）`
+        : `已关闭（${picked.name} 未运行）`;
+      elIdleSub.textContent = detail || '所有后台进程已停止、缓存已清空。切换设备不会自动启动，需手动点击下方按钮。';
+      elBtnResume.innerHTML = `<svg class="ic" viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"/></svg><span>${running ? `连接 ${picked.name}` : `启动并连接 ${picked.name}`}</span>`;
+    } else {
+      elIdleTitle.textContent = '已关闭模拟器并清理缓存';
+      elIdleSub.textContent = detail || '所有运行中的模拟器与后台进程已退出，缓存已清空。需要时请手动点击下方启动。';
+      elBtnResume.innerHTML = '<svg class="ic" viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"/></svg><span>启动并连接模拟器</span>';
+    }
     elBtnResume.classList.remove('hidden');
     elBtnBootSim.classList.add('hidden');
   } else if (mode === 'no-device') {
+    const picked = allDevices.simulators.find((d) => d.udid === (pendingSelectedUdid || elDeviceSelect.value));
     elIdleIcon.innerHTML = ICON_PHONE;
-    elIdleTitle.textContent = '未检测到已启动的 iOS 模拟器';
-    elIdleSub.textContent = detail || '点击下方一键启动默认 iPhone 模拟器，或在顶部下拉框选择设备。';
+    elIdleTitle.textContent = picked ? `${picked.name} 当前未运行` : '当前没有运行中的 iOS 模拟器';
+    elIdleSub.textContent = detail || '点击下方按钮显式启动选中的模拟器，切换下拉框不会自动启动。';
     elBtnResume.classList.add('hidden');
     elBtnBootSim.classList.remove('hidden');
+    elBtnBootSim.textContent = picked ? `启动并连接 ${picked.name}` : '启动默认 iPhone 模拟器';
   } else {
     elIdleIcon.innerHTML = ICON_SYNC;
     elIdleTitle.textContent = '正在建立实时画面流…';
@@ -452,6 +468,7 @@ function applyDevices(devices: { simulators: DeviceInfo[]; physical: DeviceInfo[
   const booted = devices.simulators.filter((s) => s.state === 'Booted');
   const others = devices.simulators.filter((s) => s.state !== 'Booted');
 
+  const selectedValue = pendingSelectedUdid || devices.activeUdid || '';
   const addGroup = (label: string, items: DeviceInfo[]) => {
     if (items.length === 0) return;
     const grp = document.createElement('optgroup');
@@ -461,7 +478,7 @@ function applyDevices(devices: { simulators: DeviceInfo[]; physical: DeviceInfo[
       opt.value = d.udid;
       const prefix = d.state === 'Booted' || d.state === 'Connected' ? '[运行中] ' : '';
       opt.textContent = `${prefix}${d.name} (${d.runtime})`;
-      if (d.udid === devices.activeUdid) opt.selected = true;
+      if (d.udid === selectedValue) opt.selected = true;
       grp.appendChild(opt);
     }
     elDeviceSelect.appendChild(grp);
@@ -469,7 +486,7 @@ function applyDevices(devices: { simulators: DeviceInfo[]; physical: DeviceInfo[
 
   addGroup('已启动模拟器', booted);
   addGroup('USB 真机', devices.physical);
-  addGroup('其他可用模拟器', others.slice(0, 12));
+  addGroup('已关闭 / 可用模拟器', others.slice(0, 15));
 
   if (elDeviceSelect.options.length === 0) {
     const opt = document.createElement('option');
@@ -788,9 +805,10 @@ elTabView.addEventListener('click', () => toggleTab(elTabView, elDrawerView));
 // ---------------------------------------------------------------------------
 // Header & Stage Controls
 // ---------------------------------------------------------------------------
-elBtnStopClean.addEventListener('click', () => void performStopAndClean(false));
-elOptStopCleanOnly.addEventListener('click', () => void performStopAndClean(false));
+// Primary button = FULL shutdown of running simulators + stop all processes + clean cache!
+elBtnStopClean.addEventListener('click', () => void performStopAndClean(true));
 elOptShutdownClean.addEventListener('click', () => void performStopAndClean(true));
+elOptStopCleanOnly.addEventListener('click', () => void performStopAndClean(false));
 
 elBtnStopMenu.addEventListener('click', (e) => {
   e.stopPropagation();
@@ -800,44 +818,58 @@ document.addEventListener('click', () => {
   elStopMenu.classList.add('hidden');
 });
 
-elBtnResume.addEventListener('click', async () => {
+async function startOrConnectSelectedDevice() {
+  const targetUdid = pendingSelectedUdid || elDeviceSelect.value || undefined;
+  const chosen = [...allDevices.simulators, ...allDevices.physical].find((d) => d.udid === targetUdid);
   useMcpFrameFallback = false;
-  setIdleState('connecting');
+  receivedBinaryFrame = false;
+
   try {
-    const res = await app.callServerTool({ name: 'ios_app_resume', arguments: {} });
+    if (chosen && chosen.kind === 'simulator' && chosen.state !== 'Booted') {
+      setIdleState('connecting', `正在启动 ${chosen.name}，首次启动约需 10~20 秒…`);
+      await app.callServerTool({ name: 'ios_devices', arguments: { action: 'boot', udid: chosen.udid } });
+    } else if (!chosen) {
+      setIdleState('connecting', '正在启动默认 iPhone 模拟器…');
+      await app.callServerTool({ name: 'ios_devices', arguments: { action: 'boot' } });
+    } else {
+      setIdleState('connecting', `正在连接 ${chosen.name}…`);
+      await app.callServerTool({ name: 'ios_devices', arguments: { action: 'select', udid: chosen.udid } });
+    }
+    const res = await app.callServerTool({ name: 'ios_app_resume', arguments: { udid: chosen?.udid } });
     const sc = res.structuredContent as { status?: StreamStatus } | undefined;
     if (sc?.status) applyStatus(sc.status, true);
-    else await refreshStatus();
-  } catch (err) {
-    showToast(`重新连接失败: ${String(err)}`, 'error');
-  }
-});
-
-elBtnBootSim.addEventListener('click', async () => {
-  setIdleState('connecting', '正在启动 iOS 模拟器，首次启动可能需要 10~20 秒…');
-  try {
-    await app.callServerTool({ name: 'ios_devices', arguments: { action: 'boot' } });
-    await app.callServerTool({ name: 'ios_app_resume', arguments: {} });
     await refreshStatus();
   } catch (err) {
-    showToast(`启动模拟器失败: ${String(err)}`, 'error');
-    setIdleState('no-device');
+    showToast(`启动或连接失败: ${String(err)}`, 'error');
+    await refreshStatus();
   }
-});
+}
+
+elBtnResume.addEventListener('click', () => void startOrConnectSelectedDevice());
+elBtnBootSim.addEventListener('click', () => void startOrConnectSelectedDevice());
 
 elBtnRefresh.addEventListener('click', () => void refreshStatus());
 
 elDeviceSelect.addEventListener('change', async () => {
   const udid = elDeviceSelect.value;
   if (!udid) return;
+  pendingSelectedUdid = udid;
   const chosen = [...allDevices.simulators, ...allDevices.physical].find((d) => d.udid === udid);
-  try {
-    if (chosen && chosen.kind === 'simulator' && chosen.state !== 'Booted') {
-      setIdleState('connecting', `正在启动 ${chosen.name}…`);
-      await app.callServerTool({ name: 'ios_devices', arguments: { action: 'boot', udid } });
-    } else {
-      await app.callServerTool({ name: 'ios_devices', arguments: { action: 'select', udid } });
+  const isChosenRunning = chosen ? (chosen.state === 'Booted' || chosen.state === 'Connected') : false;
+
+  // Never stealth-boot or auto-resume when panel was manually closed OR when selecting a shutdown simulator!
+  if (currentStatus?.manuallyStopped || !isChosenRunning) {
+    setIdleState(currentStatus?.manuallyStopped ? 'stopped' : 'no-device');
+    if (chosen) {
+      showToast(`已选中 ${chosen.name}（未自动启动，点击画面中的启动按钮才会运行）`, 'info', 3000);
     }
+    return;
+  }
+
+  // Only hot-switch live stream when ALREADY actively streaming and switching to another running device
+  try {
+    receivedBinaryFrame = false;
+    await app.callServerTool({ name: 'ios_devices', arguments: { action: 'select', udid } });
     await app.callServerTool({ name: 'ios_app_resume', arguments: { udid } });
     await refreshStatus();
   } catch (err) {

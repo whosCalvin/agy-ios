@@ -726,16 +726,17 @@ async function main() {
     {
       title: 'Stop Streams & Clean Cache',
       description:
-        'Immediately stop all active simulator video streams, log streams, and USB WDA tunnels, wipe all plugin cached screenshots/OCR/temp files, and optionally shut down the active iOS Simulator.',
+        'Immediately stop all active simulator video streams, log streams, axe serve sessions, auto-clipboard sync, and USB WDA tunnels, wipe all plugin cached files, and shut down running iOS Simulators (default: true).',
       inputSchema: {
-        shutdownSimulator: z.boolean().optional().default(false).describe('Also shut down the active iOS Simulator.'),
+        shutdownSimulator: z.boolean().optional().default(true).describe('Shut down running iOS Simulator(s) as well (default: true).'),
         udid: z.string().optional(),
       },
     },
     async (args) => {
       try {
         const res = await controller.stopAndClean({
-          shutdownSimulator: Boolean(args.shutdownSimulator),
+          shutdownSimulator: args.shutdownSimulator !== false,
+          shutdownAll: args.shutdownSimulator !== false && !args.udid,
           udid: args.udid,
         });
         return asText(res.message, res as unknown as Record<string, unknown>);

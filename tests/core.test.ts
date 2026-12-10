@@ -14,6 +14,7 @@ import {
 } from '../src/drivers/axe.js';
 import { findOcrMatch } from '../src/drivers/ocr.js';
 import { fastFrameSignature, RawFrameDecoder, StreamHub } from '../src/stream/stream-hub.js';
+import { filterConnectedPhysicalDevices } from '../src/drivers/simctl.js';
 import { WdaDriver } from '../src/drivers/wda.js';
 import { inferLogicalSize, readImageDimensions } from '../src/utils/image-size.js';
 
@@ -256,5 +257,38 @@ describe('Performance optimizations: frame dedup & incremental snapshot diff', (
     expect(unchanged).toContain('=unchanged');
     expect(diff).toContain('~ e2 T "计数" #cnt =2');
     expect(diff).not.toContain('登录');
+  });
+
+  it('filters out Xcode 27 simulated devices and offline physical phones from devicectl output', () => {
+    const filtered = filterConnectedPhysicalDevices([
+      {
+        visibilityClass: 'simulators',
+        hardwareProperties: { udid: 'SIM-1', deviceType: 'iPhone', reality: 'simulated' },
+        deviceProperties: { name: 'iPhone 17', osVersionNumber: '27.2' },
+        connectionProperties: { transportType: 'sameMachine', tunnelState: 'disconnected' },
+      },
+      {
+        visibilityClass: 'simulators',
+        hardwareProperties: { udid: 'SIM-2', deviceType: 'iPhone', reality: 'simulated' },
+        deviceProperties: { name: 'iPhone 18 Pro', osVersionNumber: '27.2' },
+        connectionProperties: { transportType: 'sameMachine', tunnelState: 'connected' },
+      },
+      {
+        visibilityClass: 'default',
+        hardwareProperties: { udid: 'PHYS-OFFLINE', deviceType: 'iPhone', reality: 'physical' },
+        deviceProperties: { name: 'Offline iPhone', osVersionNumber: '27.2' },
+        connectionProperties: { tunnelState: 'unavailable' },
+      },
+      {
+        visibilityClass: 'default',
+        hardwareProperties: { udid: 'PHYS-USB', deviceType: 'iPhone', reality: 'physical' },
+        deviceProperties: { name: 'Connected USB iPhone', osVersionNumber: '27.2' },
+        connectionProperties: { transportType: 'wired', tunnelState: 'connected' },
+      },
+    ]);
+
+    expect(filtered).toHaveLength(1);
+    expect(filtered[0].udid).toBe('PHYS-USB');
+    expect(filtered[0].kind).toBe('physical');
   });
 });
