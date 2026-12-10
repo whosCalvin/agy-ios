@@ -468,17 +468,34 @@ export async function axePasteText(
     await axeTapPoint(udid, allowBtn.x, allowBtn.y);
     await sleep(200);
   } else if (!landedViaCmdV) {
-    // Fallback: tap focused text field (or user's last tap point) to summon native iOS "粘贴"/"Paste" callout
+    // Fallback: summon native iOS "粘贴"/"Paste" callout at the focused text field (or user's last tap point)
     const targetPt = afterField ?? textField ?? options?.focusPoint ?? null;
     if (targetPt) {
-      await axeTapPoint(udid, targetPt.x, targetPt.y);
-      await sleep(320);
+      const findPasteButton = async () => {
+        const menuTree = await describeUiRaw(udid).catch(() => [] as RawAxeNode[]);
+        return findFirstMatchInRawTree(
+          menuTree,
+          (n) => n.AXLabel === '粘贴' || n.AXLabel === 'Paste',
+        );
+      };
 
-      const menuTree = await describeUiRaw(udid).catch(() => [] as RawAxeNode[]);
-      const pasteBtn = findFirstMatchInRawTree(
-        menuTree,
-        (n) => n.AXLabel === '粘贴' || n.AXLabel === 'Paste',
-      );
+      // First tap focuses / places caret; if Paste callout isn't shown yet (common when field already has text),
+      // tap the exact same caret point again to summon the iOS edit menu!
+      await axeTapPoint(udid, targetPt.x, targetPt.y);
+      await sleep(280);
+      let pasteBtn = await findPasteButton();
+      if (!pasteBtn) {
+        await axeTapPoint(udid, targetPt.x, targetPt.y);
+        await sleep(320);
+        pasteBtn = await findPasteButton();
+      }
+      if (!pasteBtn) {
+        // Final attempt: short hold at caret
+        await axeTapPoint(udid, targetPt.x, targetPt.y, { holdSec: 0.55 });
+        await sleep(320);
+        pasteBtn = await findPasteButton();
+      }
+
       if (pasteBtn) {
         await axeTapPoint(udid, pasteBtn.x, pasteBtn.y);
         usedMethod = 'callout-paste';
