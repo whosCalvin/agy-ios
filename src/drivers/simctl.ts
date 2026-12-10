@@ -26,6 +26,27 @@ function parseRuntimeVersion(runtimeKey: string): { runtime: string; osVersion: 
   return { runtime: `${osName} ${ver}`, osVersion: ver };
 }
 
+/**
+ * Sort simulators intuitively: Booted first -> iPhone before iPad -> newer iOS -> newer/Pro model first.
+ */
+export function sortSimulators(devices: DeviceInfo[]): DeviceInfo[] {
+  return [...devices].sort((a, b) => {
+    const aBoot = a.state === 'Booted' ? 0 : 1;
+    const bBoot = b.state === 'Booted' ? 0 : 1;
+    if (aBoot !== bBoot) return aBoot - bBoot;
+
+    const aPhone = a.name.toLowerCase().includes('iphone') ? 0 : 1;
+    const bPhone = b.name.toLowerCase().includes('iphone') ? 0 : 1;
+    if (aPhone !== bPhone) return aPhone - bPhone;
+
+    if (a.osVersion !== b.osVersion) {
+      return b.osVersion.localeCompare(a.osVersion, undefined, { numeric: true });
+    }
+    // Prefer higher model number / Pro models first (e.g. iPhone 18 Pro > iPhone 17 > iPhone SE)
+    return b.name.localeCompare(a.name, undefined, { numeric: true });
+  });
+}
+
 export async function listSimulators(): Promise<DeviceInfo[]> {
   const { stdout } = await runExec('xcrun', ['simctl', 'list', 'devices', 'available', '-j'], {
     timeoutMs: 15_000,
@@ -52,16 +73,7 @@ export async function listSimulators(): Promise<DeviceInfo[]> {
     }
   }
 
-  // Sort booted first, then newer OS version, then name
-  devices.sort((a, b) => {
-    const aBoot = a.state === 'Booted' ? 0 : 1;
-    const bBoot = b.state === 'Booted' ? 0 : 1;
-    if (aBoot !== bBoot) return aBoot - bBoot;
-    if (a.osVersion !== b.osVersion) return b.osVersion.localeCompare(a.osVersion, undefined, { numeric: true });
-    return a.name.localeCompare(b.name);
-  });
-
-  return devices;
+  return sortSimulators(devices);
 }
 
 export interface RawDevicectlDevice {
@@ -468,17 +480,41 @@ export async function uninstallApp(udid: string, bundleId: string): Promise<void
   await runExec('xcrun', ['simctl', 'uninstall', udid, bundleId], { timeoutMs: 30_000 });
 }
 
+export async function getSimulatorAppearance(udid: string): Promise<'dark' | 'light' | null> {
+  const res = await runExec('xcrun', ['simctl', 'ui', udid, 'appearance'], {
+    allowFailure: true,
+    timeoutMs: 3_000,
+  });
+  const val = res.stdout.trim().toLowerCase();
+  if (val === 'dark' || val === 'light') return val;
+  return null;
+}
+
 export async function rotateSimulatorViaApp(direction: 'left' | 'right'): Promise<void> {
+  // Ensure Simulator.app is running in background before issuing menu command
+  const running = await runExec('pgrep', ['-x', 'Simulator'], { allowFailure: true, timeoutMs: 2_000 });
+  if (running.exitCode !== 0) {
+    await runExec('open', ['-g', '-a', 'Simulator'], { allowFailure: true, timeoutMs: 5_000 });
+    await new Promise((r) => setTimeout(r, 1200));
+  }
+
   const menuItem = direction === 'left' ? 'Rotate Left' : 'Rotate Right';
   const script = `
-    tell application "Simulator" to activate
     tell application "System Events"
+      if not (exists process "Simulator") then error "SIM_NOT_RUNNING"
       tell process "Simulator"
         click menu item "${menuItem}" of menu 1 of menu bar item "Device" of menu bar 1
       end tell
     end tell
   `;
-  await runExec('osascript', ['-e', script], { timeoutMs: 8_000 });
+  const res = await runExec('osascript', ['-e', script], { allowFailure: true, timeoutMs: 8_000 });
+  if (res.exitCode !== 0) {
+    const err = res.stderr || '';
+    if (err.includes('1002') || err.includes('assistive') || err.includes('辅助') || err.includes('not allowed')) {
+      throw new Error('旋转标准模拟器需要 macOS 辅助功能权限（系统设置 → 隐私与安全性 → 辅助功能），或直接在 Simulator 窗口按 ⌘← / ⌘→');
+    }
+    throw new Error(`无法旋转模拟器（请确认 Simulator.app 已打开并已授权辅助功能）`);
+  }
 }
 
 export async function shakeSimulator(udid: string): Promise<void> {

@@ -14,7 +14,7 @@ import {
 } from '../src/drivers/axe.js';
 import { findOcrMatch } from '../src/drivers/ocr.js';
 import { fastFrameSignature, RawFrameDecoder, StreamHub } from '../src/stream/stream-hub.js';
-import { filterConnectedPhysicalDevices } from '../src/drivers/simctl.js';
+import { filterConnectedPhysicalDevices, sortSimulators } from '../src/drivers/simctl.js';
 import { WdaDriver } from '../src/drivers/wda.js';
 import { inferLogicalSize, readImageDimensions } from '../src/utils/image-size.js';
 
@@ -290,5 +290,15 @@ describe('Performance optimizations: frame dedup & incremental snapshot diff', (
     expect(filtered).toHaveLength(1);
     expect(filtered[0].udid).toBe('PHYS-USB');
     expect(filtered[0].kind).toBe('physical');
+  });
+
+  it('sorts simulators with Booted first, then iPhone before iPad, then newest Pro model', () => {
+    const sorted = sortSimulators([
+      { kind: 'simulator', udid: '1', name: 'iPad (A16)', state: 'Shutdown', runtime: 'iOS 27.2', osVersion: '27.2', logicalWidth: 820, logicalHeight: 1180, scale: 2 },
+      { kind: 'simulator', udid: '2', name: 'iPhone 17', state: 'Shutdown', runtime: 'iOS 27.2', osVersion: '27.2', logicalWidth: 393, logicalHeight: 852, scale: 3 },
+      { kind: 'simulator', udid: '3', name: 'iPhone 18 Pro', state: 'Shutdown', runtime: 'iOS 27.2', osVersion: '27.2', logicalWidth: 402, logicalHeight: 874, scale: 3 },
+      { kind: 'simulator', udid: '4', name: 'iPad Pro', state: 'Booted', runtime: 'iOS 27.2', osVersion: '27.2', logicalWidth: 1024, logicalHeight: 1366, scale: 2 },
+    ]);
+    expect(sorted.map((d) => d.name)).toEqual(['iPad Pro', 'iPhone 18 Pro', 'iPhone 17', 'iPad (A16)']);
   });
 });

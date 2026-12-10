@@ -8,6 +8,7 @@ import { isAxeAvailable } from '../drivers/axe.js';
 import { axePool } from '../drivers/axe-session.js';
 import {
   captureSimulatorScreenshot,
+  getSimulatorAppearance,
   readHostMacClipboard,
   readSimulatorClipboard,
   shutdownAllSimulators,
@@ -91,6 +92,8 @@ export class StreamHub {
   private fallbackTimer: NodeJS.Timeout | null = null;
   private fallbackBusy = false;
   private logProc: ChildProcess | null = null;
+  private logBatchBuffer: string[] = [];
+  private logBatchTimer: NodeJS.Timeout | null = null;
   private idleTimer: NodeJS.Timeout | null = null;
   private clipSyncTimer: NodeJS.Timeout | null = null;
   private clipSyncBusy = false;
@@ -200,6 +203,11 @@ export class StreamHub {
       state = 'error';
     }
 
+    const appearance =
+      this.activeDevice && this.activeDevice.kind === 'simulator' && !this.manuallyStopped
+        ? await getSimulatorAppearance(this.activeDevice.udid).catch(() => null)
+        : null;
+
     return {
       state,
       engine: this.engine,
@@ -212,6 +220,7 @@ export class StreamHub {
       wda: this.wda.getStatus(),
       logsStreaming: Boolean(this.logProc && this.logProc.exitCode === null),
       autoSyncClipboard: this.autoSyncClipboard,
+      appearance,
       manuallyStopped: this.manuallyStopped,
       metrics: this.getMetrics(),
       lastError: this.lastError,
@@ -622,6 +631,16 @@ export class StreamHub {
 
     const proc = spawnManaged('xcrun', args, { stdio: ['ignore', 'pipe', 'pipe'] });
     this.logProc = proc;
+    this.logBatchBuffer = [];
+
+    const flushLogs = () => {
+      if (this.logBatchBuffer.length === 0) return;
+      const batch = this.logBatchBuffer.slice(-100);
+      this.logBatchBuffer = [];
+      this.broadcastJson({ type: 'log_batch', data: { lines: batch, ts: Date.now() } });
+    };
+    this.logBatchTimer = setInterval(flushLogs, 150);
+    this.logBatchTimer.unref();
 
     let pending = '';
     proc.stdout?.on('data', (chunk: Buffer) => {
@@ -630,7 +649,10 @@ export class StreamHub {
       pending = lines.pop() ?? '';
       for (const line of lines) {
         if (line.trim()) {
-          this.broadcastJson({ type: 'log_line', data: { line, ts: Date.now() } });
+          this.logBatchBuffer.push(line);
+          if (this.logBatchBuffer.length > 200) {
+            this.logBatchBuffer = this.logBatchBuffer.slice(-200);
+          }
         }
       }
     });
@@ -638,12 +660,22 @@ export class StreamHub {
     proc.once('exit', () => {
       if (this.logProc === proc) {
         this.logProc = null;
+        if (this.logBatchTimer) {
+          clearInterval(this.logBatchTimer);
+          this.logBatchTimer = null;
+        }
+        flushLogs();
         void this.broadcastStatus();
       }
     });
   }
 
   async stopLogStream(): Promise<boolean> {
+    if (this.logBatchTimer) {
+      clearInterval(this.logBatchTimer);
+      this.logBatchTimer = null;
+    }
+    this.logBatchBuffer = [];
     if (!this.logProc) return false;
     const proc = this.logProc;
     this.logProc = null;
@@ -705,11 +737,12 @@ export class StreamHub {
         const macChanged = macText !== this.lastMacClip;
         const simChanged = simText !== this.lastSimClip;
 
-        if (macChanged && macText !== simText) {
+        // Guard: ignore empty strings (e.g. when Mac copies an image/file, `pbpaste` returns "")
+        if (macChanged && macText.length > 0 && macText !== simText) {
           await writeSimulatorClipboard(dev.udid, macText);
           this.lastMacClip = macText;
           this.lastSimClip = macText;
-        } else if (simChanged && simText !== macText) {
+        } else if (simChanged && simText.length > 0 && simText !== macText) {
           await writeHostMacClipboard(simText);
           this.lastMacClip = simText;
           this.lastSimClip = simText;

@@ -138,6 +138,7 @@ export interface StreamStatus {
   wda: WdaStatus;
   logsStreaming: boolean;
   autoSyncClipboard: boolean;
+  appearance?: 'dark' | 'light' | null;
   manuallyStopped: boolean;
   metrics?: StreamMetrics;
   lastError?: string;

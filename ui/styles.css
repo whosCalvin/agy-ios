@@ -314,7 +314,9 @@ html, body {
 .phone-frame.style-bezel .shell-island,
 .phone-frame.style-bezel .shell-home-bar,
 .phone-frame.style-none .shell-island,
-.phone-frame.style-none .shell-home-bar {
+.phone-frame.style-none .shell-home-bar,
+.phone-frame.is-landscape .shell-island,
+.phone-frame.is-landscape .shell-home-bar {
   display: none;
 }
 
@@ -531,6 +533,9 @@ html, body {
 
 .ai-row {
   grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.ai-row.single-col {
+  grid-template-columns: 1fr;
 }
 
 .hw-row {

@@ -34,6 +34,7 @@ interface StreamStatus {
   wda: { connected: boolean; udid?: string; deviceName?: string; wdaPort: number; error?: string };
   logsStreaming: boolean;
   autoSyncClipboard: boolean;
+  appearance?: 'dark' | 'light' | null;
   manuallyStopped: boolean;
   metrics?: { fps: number; avgFrameBytes: number; sentFrames: number; skippedStaticFrames: number; savedBytes: number };
   lastError?: string;
@@ -176,6 +177,8 @@ let statusPollTimer: number | null = null;
 let useMcpFrameFallback = false;
 let pickMode = false;
 let pendingSelectedUdid: string | null = null;
+let lastStopMessage: string | null = null;
+let logRenderScheduled = false;
 let toastTimer: number | null = null;
 let logBuffer: string[] = [];
 
@@ -211,36 +214,45 @@ function applyViewportSizing() {
   const lw = currentStatus?.activeDevice?.logicalWidth || 402;
   const lh = currentStatus?.activeDevice?.logicalHeight || 874;
   elPhoneFrame.style.aspectRatio = `${lw} / ${lh}`;
+  elPhoneFrame.classList.toggle('is-landscape', lw > lh);
 
   [elSizeFit, elSizeS, elSizeM, elSizeL].forEach((b) => b.classList.remove('active'));
   if (sizeMode === 'fit') {
     elSizeFit.classList.add('active');
     elStageWrap.className = 'stage-wrap mode-fit';
-    elPhoneFrame.style.width = '';
-    elPhoneFrame.style.height = '100%';
+    // Exact mathematical fit for BOTH portrait AND landscape inside any side-pane rectangle
+    const availW = Math.max(120, elStageWrap.clientWidth - 20);
+    const availH = Math.max(160, elStageWrap.clientHeight - 24);
+    const scale = Math.min(availW / lw, availH / lh);
+    elPhoneFrame.style.width = `${Math.floor(lw * scale)}px`;
+    elPhoneFrame.style.height = `${Math.floor(lh * scale)}px`;
     elZoomLabel.textContent = '自适应';
   } else {
     elStageWrap.className = 'stage-wrap mode-fixed';
     let targetW = Math.round((lw * zoomPct) / 100);
     if (sizeMode === 's') {
       elSizeS.classList.add('active');
-      targetW = 240;
+      targetW = lw > lh ? 320 : 240;
       elZoomLabel.textContent = '小';
     } else if (sizeMode === 'm') {
       elSizeM.classList.add('active');
-      targetW = 310;
+      targetW = lw > lh ? 420 : 310;
       elZoomLabel.textContent = '中';
     } else if (sizeMode === 'l') {
       elSizeL.classList.add('active');
-      targetW = 390;
+      targetW = lw > lh ? 540 : 390;
       elZoomLabel.textContent = '大';
     } else {
       elZoomLabel.textContent = `${zoomPct}%`;
     }
     elPhoneFrame.style.width = `${targetW}px`;
-    elPhoneFrame.style.height = 'auto';
+    elPhoneFrame.style.height = `${Math.round((targetW * lh) / lw)}px`;
   }
 }
+
+new ResizeObserver(() => {
+  if (sizeMode === 'fit') applyViewportSizing();
+}).observe(elStageWrap);
 
 function applyFrameStyle(next: FrameStyle) {
   frameStyle = next;
@@ -311,6 +323,10 @@ function stopFallbackPolling() {
   if (fallbackPollTimer !== null) {
     window.clearInterval(fallbackPollTimer);
     fallbackPollTimer = null;
+  }
+  if (binaryFallbackTimer !== null) {
+    window.clearTimeout(binaryFallbackTimer);
+    binaryFallbackTimer = null;
   }
 }
 
@@ -424,7 +440,9 @@ function connectStream(status: StreamStatus) {
           } else if (msg.type === 'agent_action') {
             renderAgentCursor(msg.data as AgentActionEvent);
           } else if (msg.type === 'log_line') {
-            appendLogLine((msg.data as { line: string }).line);
+            appendLogLines([(msg.data as { line: string }).line]);
+          } else if (msg.type === 'log_batch') {
+            appendLogLines((msg.data as { lines: string[] }).lines ?? []);
           } else if (msg.type === 'stop_clean_result') {
             const res = msg.data as StopCleanResult;
             showToast(res.message, 'success', 5500);
@@ -443,7 +461,7 @@ function connectStream(status: StreamStatus) {
     }
   }
 
-  // Give binary WS 2.5s to deliver first frame; otherwise fallback to HTTP MJPEG / MCP frame polling
+  // Give binary WS 4s to deliver first frame; otherwise fallback to HTTP MJPEG / MCP frame polling
   if (!receivedBinaryFrame && binaryFallbackTimer === null) {
     binaryFallbackTimer = window.setTimeout(() => {
       binaryFallbackTimer = null;
@@ -457,7 +475,7 @@ function connectStream(status: StreamStatus) {
         if (!currentStatus?.manuallyStopped) startFallbackPolling();
       };
       elLiveImg.src = `${status.streamUrl}?t=${Date.now()}`;
-    }, 2500);
+    }, 4000);
   }
 }
 
@@ -521,13 +539,21 @@ function applyStatus(status: StreamStatus, triggerStream = true) {
   elBtnLogStream.textContent = status.logsStreaming ? '停止监听' : '开始监听';
   elBtnAutosyncOn.classList.toggle('active', status.autoSyncClipboard !== false);
   elBtnAutosyncOff.classList.toggle('active', status.autoSyncClipboard === false);
+  if (status.appearance === 'dark') {
+    elBtnAppearanceDark.classList.add('active');
+    elBtnAppearanceLight.classList.remove('active');
+  } else if (status.appearance === 'light') {
+    elBtnAppearanceLight.classList.add('active');
+    elBtnAppearanceDark.classList.remove('active');
+  }
   applyViewportSizing();
 
   if (status.manuallyStopped) {
     stopFallbackPolling();
-    setIdleState('stopped');
-  } else if (triggerStream) {
-    connectStream(status);
+    setIdleState('stopped', lastStopMessage ?? undefined);
+  } else {
+    lastStopMessage = null;
+    if (triggerStream) connectStream(status);
   }
 }
 
@@ -599,12 +625,19 @@ function renderAgentCursor(ev: AgentActionEvent) {
   }, 1600);
 }
 
-function appendLogLine(line: string) {
-  logBuffer.push(line);
+function appendLogLines(lines: string[]) {
+  if (lines.length === 0) return;
+  logBuffer.push(...lines);
   if (logBuffer.length > 300) {
     logBuffer = logBuffer.slice(-300);
   }
-  renderLogs();
+  if (!logRenderScheduled) {
+    logRenderScheduled = true;
+    window.requestAnimationFrame(() => {
+      logRenderScheduled = false;
+      renderLogs();
+    });
+  }
 }
 
 function renderLogs() {
@@ -639,6 +672,7 @@ async function performStopAndClean(shutdownSimulator: boolean) {
     });
     const sc = res.structuredContent as StopCleanResult | undefined;
     const msg = sc?.message || '已停止推流并清理缓存';
+    lastStopMessage = msg;
     showToast(msg, 'success', 6000);
     setIdleState('stopped', msg);
     await refreshStatus();
@@ -1265,6 +1299,10 @@ async function bootstrap() {
     const caps = app.getHostCapabilities();
     if (!caps?.updateModelContext) {
       elBtnPick.classList.add('hidden');
+      const aiRow = elBtnAttachShot.parentElement;
+      if (aiRow) aiRow.classList.add('single-col');
+      const span = elBtnAttachShot.querySelector('span');
+      if (span) span.textContent = '保存截屏到缓存';
     }
 
     applyFrameStyle(frameStyle);
