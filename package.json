@@ -5,6 +5,11 @@
   "type": "module",
   "private": false,
   "license": "MIT",
+  "homepage": "https://github.com/whosCalvin/agy-ios",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/whosCalvin/agy-ios.git"
+  },
   "scripts": {
     "build:swift": "mkdir -p bin && swiftc -O swift/vision-ocr.swift -o bin/vision-ocr",
     "build:server": "tsc -p tsconfig.server.json",

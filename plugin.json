@@ -2,6 +2,12 @@
   "name": "agy-ios",
   "displayName": "AGY iOS Simulator",
   "version": "1.0.0",
+  "author": {
+    "name": "whosCalvin",
+    "url": "https://github.com/whosCalvin"
+  },
+  "homepage": "https://github.com/whosCalvin/agy-ios",
+  "repository": "https://github.com/whosCalvin/agy-ios",
   "description": "Interactive iOS Simulator & USB iPhone side-pane stream for Antigravity with AXe accessibility tree, Apple Vision OCR tapping, agent cursor overlay, quick debug tools, and one-click stop & cache cleanup.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
