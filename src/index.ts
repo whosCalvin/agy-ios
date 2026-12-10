@@ -749,12 +749,15 @@ async function main() {
           'swipe',
           'button',
           'type',
+          'paste',
+          'copy_to_mac',
           'rotate',
           'shake',
           'clipboard_get',
           'clipboard_set',
           'clipboard_push_mac',
           'clipboard_pull_mac',
+          'clipboard_auto_sync',
         ]),
         x: z.number().optional(),
         y: z.number().optional(),
@@ -764,6 +767,7 @@ async function main() {
         button: z.enum(['home', 'lock', 'siri', 'side-button', 'apple-pay', 'enter', 'delete']).optional(),
         text: z.string().optional(),
         direction: z.enum(['left', 'right']).optional(),
+        enabled: z.boolean().optional(),
       },
       _meta: APP_ONLY_META,
     },
@@ -790,6 +794,15 @@ async function main() {
           await controller.typeOrButton({ button: args.button, isUserAction: true });
         } else if (args.kind === 'type' && args.text) {
           await controller.typeOrButton({ text: args.text, isUserAction: true });
+        } else if (args.kind === 'paste') {
+          const res = await controller.pasteIntoFocusedField(args.text);
+          return asText(`pasted via ${res.method}`, { ok: true, ...res });
+        } else if (args.kind === 'copy_to_mac') {
+          const res = await controller.copyFromFocusedFieldToMac();
+          return asText(`copied ${res.text.length} chars`, { ok: true, ...res });
+        } else if (args.kind === 'clipboard_auto_sync') {
+          const enabled = await controller.setAutoSyncClipboard(Boolean(args.enabled));
+          return asText(enabled ? 'auto-sync enabled' : 'auto-sync disabled', { ok: true, enabled });
         } else if (args.kind === 'rotate') {
           const r = await controller.rotate(args.direction ?? 'right');
           return asText('rotated', { ok: true, ...r });

@@ -129,6 +129,7 @@ export interface StreamStatus {
   cache: CacheStats;
   wda: WdaStatus;
   logsStreaming: boolean;
+  autoSyncClipboard: boolean;
   manuallyStopped: boolean;
   lastError?: string;
 }

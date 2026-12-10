@@ -367,24 +367,172 @@ export async function axeSwipe(
   );
 }
 
-export async function axeTypeText(udid: string, text: string): Promise<void> {
-  // For ASCII/standard keyboard layouts, `axe type` works directly.
-  // For non-ASCII (e.g. Chinese), fallback to simulator clipboard + paste.
-  const isAscii = /^[\x20-\x7E\r\n\t]+$/.test(text);
-  if (isAscii) {
+const TEXT_INPUT_TYPES = new Set(['TextField', 'SearchField', 'TextView', 'SecureTextField']);
+
+function findFirstMatchInRawTree(
+  roots: RawAxeNode[],
+  predicate: (node: RawAxeNode) => boolean,
+): { x: number; y: number; value?: string } | null {
+  let result: { x: number; y: number; value?: string } | null = null;
+  const walk = (n: RawAxeNode) => {
+    if (!n || result) return;
+    const fw = Number(n.frame?.width ?? 0);
+    const fh = Number(n.frame?.height ?? 0);
+    if (fw > 4 && fh > 4 && predicate(n)) {
+      result = {
+        x: Math.round(Number(n.frame?.x ?? 0) + fw / 2),
+        y: Math.round(Number(n.frame?.y ?? 0) + fh / 2),
+        value: cleanStr(n.AXValue),
+      };
+      return;
+    }
+    if (Array.isArray(n.children)) {
+      for (const c of n.children) walk(c);
+    }
+  };
+  for (const r of roots) walk(r);
+  return result;
+}
+
+async function readSimClipboardRaw(udid: string): Promise<string> {
+  const res = await runExec('xcrun', ['simctl', 'pbpaste', udid], { allowFailure: true, timeoutMs: 4_000 });
+  return res.exitCode === 0 ? res.stdout : '';
+}
+
+async function writeSimClipboardRaw(udid: string, text: string): Promise<void> {
+  await runExec('sh', ['-c', 'printf "%s" "$AGY_CLIP" | xcrun simctl pbcopy "$AGY_UDID"'], {
+    env: { AGY_CLIP: text, AGY_UDID: udid },
+    timeoutMs: 6_000,
+  });
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+/**
+ * Universally paste text into the currently focused iOS Simulator input field:
+ * 1) Writes text to simulator pasteboard
+ * 2) Tries hardware Cmd+V first
+ * 3) If iOS ignored hardware Cmd+V (common in software keyboard / Pinyin mode),
+ *    taps the focused text field (or lastTapPoint) to summon the native iOS "粘贴"/"Paste" callout and taps it
+ * 4) Handles iOS 16+ "允许粘贴"/"Allow Paste" prompt if shown
+ * 5) Optionally restores the previous simulator clipboard contents so user's clipboard isn't polluted
+ */
+export async function axePasteText(
+  udid: string,
+  text: string,
+  options?: { restoreClipboard?: boolean; focusPoint?: { x: number; y: number } | null },
+): Promise<{ method: 'cmd-v' | 'callout-paste'; restoredClipboard: boolean }> {
+  const restore = options?.restoreClipboard ?? false;
+  const previousClip = restore ? await readSimClipboardRaw(udid) : '';
+
+  // Snapshot focused field value before paste (if exposed by AX tree)
+  const beforeTree = await describeUiRaw(udid).catch(() => [] as RawAxeNode[]);
+  const textField = findFirstMatchInRawTree(beforeTree, (n) => {
+    const t = cleanStr(n.type) ?? cleanStr(n.role)?.replace(/^AX/, '') ?? '';
+    return TEXT_INPUT_TYPES.has(t);
+  });
+  const beforeVal = textField?.value ?? '';
+
+  await writeSimClipboardRaw(udid, text);
+
+  // Step 1: Try HID Cmd+V (modifier 227 = Left Cmd, key 25 = 'v')
+  await runExec('axe', ['key-combo', '--modifiers', '227', '--key', '25', '--udid', udid], {
+    allowFailure: true,
+    timeoutMs: 8_000,
+  });
+  await sleep(220);
+
+  let usedMethod: 'cmd-v' | 'callout-paste' = 'cmd-v';
+
+  // Step 2: Verify whether text actually landed (or if iOS ignored Cmd+V in software-keyboard mode)
+  const afterCmdVTree = await describeUiRaw(udid).catch(() => [] as RawAxeNode[]);
+  const afterField = findFirstMatchInRawTree(afterCmdVTree, (n) => {
+    const t = cleanStr(n.type) ?? cleanStr(n.role)?.replace(/^AX/, '') ?? '';
+    return TEXT_INPUT_TYPES.has(t);
+  });
+  const sampleNeedle = text.slice(0, Math.min(text.length, 16));
+  const landedViaCmdV = Boolean(
+    afterField?.value &&
+      afterField.value !== beforeVal &&
+      afterField.value.includes(sampleNeedle),
+  );
+
+  // Also check if iOS popped up "允许粘贴" / "Allow Paste"
+  const allowBtn = findFirstMatchInRawTree(
+    afterCmdVTree,
+    (n) => n.AXLabel === '允许粘贴' || n.AXLabel === 'Allow Paste',
+  );
+  if (allowBtn) {
+    await axeTapPoint(udid, allowBtn.x, allowBtn.y);
+    await sleep(200);
+  } else if (!landedViaCmdV) {
+    // Fallback: tap focused text field (or user's last tap point) to summon native iOS "粘贴"/"Paste" callout
+    const targetPt = afterField ?? textField ?? options?.focusPoint ?? null;
+    if (targetPt) {
+      await axeTapPoint(udid, targetPt.x, targetPt.y);
+      await sleep(320);
+
+      const menuTree = await describeUiRaw(udid).catch(() => [] as RawAxeNode[]);
+      const pasteBtn = findFirstMatchInRawTree(
+        menuTree,
+        (n) => n.AXLabel === '粘贴' || n.AXLabel === 'Paste',
+      );
+      if (pasteBtn) {
+        await axeTapPoint(udid, pasteBtn.x, pasteBtn.y);
+        usedMethod = 'callout-paste';
+        await sleep(240);
+
+        // Handle iOS 16+ "允许粘贴" / "Allow Paste" if triggered after tapping Paste
+        const confirmTree = await describeUiRaw(udid).catch(() => [] as RawAxeNode[]);
+        const confirmAllow = findFirstMatchInRawTree(
+          confirmTree,
+          (n) => n.AXLabel === '允许粘贴' || n.AXLabel === 'Allow Paste',
+        );
+        if (confirmAllow) {
+          await axeTapPoint(udid, confirmAllow.x, confirmAllow.y);
+          await sleep(180);
+        }
+      }
+    }
+  }
+
+  let restoredClipboard = false;
+  if (restore) {
+    await sleep(140);
+    await writeSimClipboardRaw(udid, previousClip).catch(() => undefined);
+    restoredClipboard = true;
+  }
+
+  return { method: usedMethod, restoredClipboard };
+}
+
+export async function axeCopySelection(udid: string): Promise<void> {
+  // HID Cmd+C (modifier 227 = Left Cmd, key 6 = 'c')
+  await runExec('axe', ['key-combo', '--modifiers', '227', '--key', '6', '--udid', udid], {
+    allowFailure: true,
+    timeoutMs: 6_000,
+  });
+  await sleep(180);
+}
+
+export async function axeTypeText(
+  udid: string,
+  text: string,
+  options?: { focusPoint?: { x: number; y: number } | null },
+): Promise<void> {
+  // Pure single-line ASCII uses fast native `axe type --layout us`
+  const isSimpleAscii = /^[\x20-\x7E]+$/.test(text);
+  if (isSimpleAscii && text.length <= 120) {
     await runExec('axe', ['type', text, '--layout', 'us', '--udid', udid], { timeoutMs: 15_000 });
     return;
   }
 
-  // Copy Unicode text via `xcrun simctl pbcopy` and paste with Cmd+V
-  await runExec('sh', ['-c', 'printf "%s" "$AGY_CLIP" | xcrun simctl pbcopy "$AGY_UDID"'], {
-    env: { AGY_CLIP: text, AGY_UDID: udid },
-    timeoutMs: 10_000,
-  });
-  // HID keycode 25 = 'v', modifier 227 = Left Command (GUI)
-  await runExec('axe', ['key-combo', '--modifiers', '227', '--key', '25', '--udid', udid], {
-    allowFailure: true,
-    timeoutMs: 10_000,
+  // Chinese / Unicode / multiline text uses lossless clipboard paste + automatic restore
+  await axePasteText(udid, text, {
+    restoreClipboard: true,
+    focusPoint: options?.focusPoint,
   });
 }
 

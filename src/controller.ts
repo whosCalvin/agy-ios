@@ -12,6 +12,8 @@ import type {
   WdaStatus,
 } from './types.js';
 import {
+  axeCopySelection,
+  axePasteText,
   axePressButton,
   axeSwipe,
   axeTapPoint,
@@ -84,6 +86,7 @@ export class IosController {
   public readonly streamHub: StreamHub;
 
   private selectedUdid: string | null = null;
+  private lastTapPoint: { x: number; y: number } | null = null;
   private lastSnapshots = new Map<string, UiSnapshot>();
   private lastRows = new Map<string, UiRow[]>();
   private screenshotStore = new Map<string, { base64: string; mimeType: string; filePath: string; ts: number }>();
@@ -375,6 +378,8 @@ export class IosController {
       });
     }
 
+    this.lastTapPoint = { x, y };
+
     this.streamHub.broadcastAgentAction({
       id: crypto.randomBytes(4).toString('hex'),
       kind: 'tap',
@@ -456,7 +461,9 @@ export class IosController {
       if (dev.kind === 'physical' && this.wda.getStatus().connected) {
         await this.wda.type(input.text);
       } else {
-        await axeTypeText(dev.udid, input.text);
+        // Pause clipboard auto-sync briefly so lossless Chinese input doesn't echo to Mac clipboard
+        this.streamHub.pauseClipboardSync(2000);
+        await axeTypeText(dev.udid, input.text, { focusPoint: this.lastTapPoint });
       }
       actions.push(`typed "${input.text}"`);
       this.streamHub.broadcastAgentAction({
@@ -604,6 +611,36 @@ export class IosController {
     }
     await shakeSimulator(dev.udid);
     return `Triggered shake on ${dev.name}`;
+  }
+
+  async pasteIntoFocusedField(text?: string, udid?: string): Promise<{ text: string; method: string }> {
+    const dev = await this.requireDevice(udid);
+    const payload = text !== undefined ? text : await readHostMacClipboard();
+    if (dev.kind === 'physical' && this.wda.getStatus().connected) {
+      await this.wda.type(payload);
+      return { text: payload, method: 'wda' };
+    }
+    this.streamHub.pauseClipboardSync(2000);
+    const res = await axePasteText(dev.udid, payload, {
+      restoreClipboard: false,
+      focusPoint: this.lastTapPoint,
+    });
+    return { text: payload, method: res.method };
+  }
+
+  async copyFromFocusedFieldToMac(udid?: string): Promise<{ text: string }> {
+    const dev = await this.requireDevice(udid);
+    if (dev.kind !== 'simulator') {
+      throw new Error('复制同步目前仅支持 iOS 模拟器。');
+    }
+    await axeCopySelection(dev.udid);
+    const text = await readSimulatorClipboard(dev.udid);
+    await writeHostMacClipboard(text);
+    return { text };
+  }
+
+  async setAutoSyncClipboard(enabled: boolean): Promise<boolean> {
+    return this.streamHub.setAutoSyncClipboard(enabled);
   }
 
   async syncClipboard(

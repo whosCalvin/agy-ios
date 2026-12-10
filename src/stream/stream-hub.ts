@@ -5,7 +5,14 @@ import type { CacheManager } from '../cache.js';
 import type { WdaDriver } from '../drivers/wda.js';
 import type { AgentActionEvent, DeviceInfo, StopCleanResult, StreamStatus } from '../types.js';
 import { isAxeAvailable } from '../drivers/axe.js';
-import { captureSimulatorScreenshot, shutdownSimulator } from '../drivers/simctl.js';
+import {
+  captureSimulatorScreenshot,
+  readHostMacClipboard,
+  readSimulatorClipboard,
+  shutdownSimulator,
+  writeHostMacClipboard,
+  writeSimulatorClipboard,
+} from '../drivers/simctl.js';
 import { killProcessSafely, spawnManaged } from '../utils/exec.js';
 import { formatBytes } from '../cache.js';
 
@@ -62,6 +69,12 @@ export class StreamHub {
   private fallbackBusy = false;
   private logProc: ChildProcess | null = null;
   private idleTimer: NodeJS.Timeout | null = null;
+  private clipSyncTimer: NodeJS.Timeout | null = null;
+  private clipSyncBusy = false;
+  private autoSyncClipboard = true;
+  private clipSyncPausedUntil = 0;
+  private lastMacClip: string | null = null;
+  private lastSimClip: string | null = null;
 
   private decoder = new RawFrameDecoder();
   private latestFrame: Buffer | null = null;
@@ -116,6 +129,9 @@ export class StreamHub {
     if (this.logProc && this.logProc.exitCode === null) {
       list.push('simctl:log-stream');
     }
+    if (this.clipSyncTimer) {
+      list.push('clipboard:auto-sync');
+    }
     list.push(...this.wda.getActiveProcessNames());
     return list;
   }
@@ -145,6 +161,7 @@ export class StreamHub {
       cache,
       wda: this.wda.getStatus(),
       logsStreaming: Boolean(this.logProc && this.logProc.exitCode === null),
+      autoSyncClipboard: this.autoSyncClipboard,
       manuallyStopped: this.manuallyStopped,
       lastError: this.lastError,
     };
@@ -330,6 +347,9 @@ export class StreamHub {
       this.startAxeStream(device);
     } else {
       this.startFallbackPoller(device);
+    }
+    if (this.autoSyncClipboard && device.kind === 'simulator') {
+      this.startClipboardSyncLoop();
     }
     await this.broadcastStatus();
   }
@@ -553,6 +573,88 @@ export class StreamHub {
     }
   }
 
+  /**
+   * Temporarily pause auto-sync during lossless Chinese paste-and-restore so we don't echo temp text to Mac.
+   */
+  pauseClipboardSync(durationMs = 1500): void {
+    this.clipSyncPausedUntil = Math.max(this.clipSyncPausedUntil, Date.now() + durationMs);
+  }
+
+  async setAutoSyncClipboard(enabled: boolean): Promise<boolean> {
+    this.autoSyncClipboard = enabled;
+    if (enabled && !this.manuallyStopped && this.isStreaming() && this.activeDevice?.kind === 'simulator') {
+      this.startClipboardSyncLoop();
+    } else if (!enabled) {
+      this.stopClipboardSyncLoop();
+    }
+    await this.broadcastStatus();
+    return this.autoSyncClipboard;
+  }
+
+  private startClipboardSyncLoop(): void {
+    if (this.clipSyncTimer || !this.autoSyncClipboard) return;
+    this.lastMacClip = null;
+    this.lastSimClip = null;
+
+    const tick = async () => {
+      if (this.clipSyncBusy || this.manuallyStopped || !this.autoSyncClipboard) return;
+      if (Date.now() < this.clipSyncPausedUntil) return;
+      const dev = this.activeDevice;
+      if (!dev || dev.kind !== 'simulator') return;
+
+      this.clipSyncBusy = true;
+      try {
+        const [macText, simText] = await Promise.all([
+          readHostMacClipboard().catch(() => null),
+          readSimulatorClipboard(dev.udid).catch(() => null),
+        ]);
+        if (macText === null || simText === null) return;
+
+        // First observation: seed baseline without overwriting either side
+        if (this.lastMacClip === null && this.lastSimClip === null) {
+          this.lastMacClip = macText;
+          this.lastSimClip = simText;
+          return;
+        }
+
+        const macChanged = macText !== this.lastMacClip;
+        const simChanged = simText !== this.lastSimClip;
+
+        if (macChanged && macText !== simText) {
+          await writeSimulatorClipboard(dev.udid, macText);
+          this.lastMacClip = macText;
+          this.lastSimClip = macText;
+        } else if (simChanged && simText !== macText) {
+          await writeHostMacClipboard(simText);
+          this.lastMacClip = simText;
+          this.lastSimClip = simText;
+        } else {
+          this.lastMacClip = macText;
+          this.lastSimClip = simText;
+        }
+      } catch {
+        // non-fatal transient clipboard read error
+      } finally {
+        this.clipSyncBusy = false;
+      }
+    };
+
+    void tick();
+    this.clipSyncTimer = setInterval(() => {
+      void tick();
+    }, 1200);
+    this.clipSyncTimer.unref();
+  }
+
+  private stopClipboardSyncLoop(): boolean {
+    if (!this.clipSyncTimer) return false;
+    clearInterval(this.clipSyncTimer);
+    this.clipSyncTimer = null;
+    this.lastMacClip = null;
+    this.lastSimClip = null;
+    return true;
+  }
+
   async stopStreamingOnly(): Promise<string[]> {
     const stopped: string[] = [];
     if (this.streamProc) {
@@ -565,6 +667,9 @@ export class StreamHub {
       clearInterval(this.fallbackTimer);
       this.fallbackTimer = null;
       stopped.push('simctl:mjpeg-poll');
+    }
+    if (this.stopClipboardSyncLoop()) {
+      stopped.push('clipboard:auto-sync');
     }
     this.engine = 'none';
     this.decoder.reset();

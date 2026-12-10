@@ -51,6 +51,19 @@
             <div class="shell-island" aria-hidden="true"></div>
             <img id="live-img" class="live-img hidden" alt="iOS 模拟器实时画面" draggable="false" />
             <svg id="cursor-layer" class="cursor-layer" viewBox="0 0 402 874" preserveAspectRatio="none"></svg>
+            <input
+              id="ime-proxy"
+              class="ime-proxy"
+              type="text"
+              autocomplete="off"
+              autocorrect="off"
+              autocapitalize="off"
+              spellcheck="false"
+              aria-label="模拟器键盘直输代理"
+            />
+            <div id="kb-pill" class="kb-pill hidden" title="可直接用 Mac 键盘打中英文或按 ⌘V 粘贴，按 Esc 退出">
+              <span>键盘直输 · 支持中文与 ⌘V</span>
+            </div>
             <div class="shell-home-bar" aria-hidden="true"></div>
 
             <!-- Self-Explanatory Pick Mode Banner with Explicit Cancel -->
@@ -144,8 +157,23 @@
       <!-- Drawer 1: Input & Clipboard -->
       <section id="drawer-input" class="drawer hidden">
         <div class="drawer-grid">
+          <div class="hint-banner">
+            点击手机画面上的输入框后，可直接用 Mac 键盘打中英文或按 ⌘V / ⌘C，无需打开此面板。
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-meta">
+              <span class="setting-title">剪贴板自动双向同步</span>
+              <span class="setting-desc">Mac 与模拟器自动互通，关闭面板或清缓存时自动停止</span>
+            </div>
+            <div class="seg-group">
+              <button id="btn-autosync-on" class="seg-btn active">开启</button>
+              <button id="btn-autosync-off" class="seg-btn">关闭</button>
+            </div>
+          </div>
+
           <div class="drawer-block">
-            <label class="field-label">发送文本到当前输入框（支持中英文）</label>
+            <label class="field-label">手动发送文本到当前输入框（支持中英文，不覆盖原剪贴板）</label>
             <div class="drawer-row">
               <input id="input-text" class="text-input" type="text" placeholder="输入内容后按回车发送…" />
               <button id="btn-send-text" class="primary-btn small">发送</button>
@@ -155,7 +183,7 @@
           </div>
 
           <div class="drawer-block">
-            <label class="field-label">剪贴板双向同步（Mac 与模拟器互通）</label>
+            <label class="field-label">手动剪贴板同步</label>
             <div class="drawer-row">
               <button id="btn-clip-push-mac" class="secondary-btn small flex-1">Mac 剪贴板 → 模拟器</button>
               <button id="btn-clip-pull-mac" class="secondary-btn small flex-1">模拟器 → Mac 剪贴板</button>

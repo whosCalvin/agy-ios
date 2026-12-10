@@ -33,6 +33,7 @@ interface StreamStatus {
   cache: CacheStats;
   wda: { connected: boolean; udid?: string; deviceName?: string; wdaPort: number; error?: string };
   logsStreaming: boolean;
+  autoSyncClipboard: boolean;
   manuallyStopped: boolean;
   lastError?: string;
 }
@@ -82,6 +83,8 @@ const elPhoneFrame = $<HTMLDivElement>('phone-frame');
 const elScreenBox = $<HTMLDivElement>('screen-box');
 const elLiveImg = $<HTMLImageElement>('live-img');
 const elCursorLayer = document.getElementById('cursor-layer') as unknown as SVGSVGElement;
+const elImeProxy = $<HTMLInputElement>('ime-proxy');
+const elKbPill = $<HTMLDivElement>('kb-pill');
 const elPickBanner = $<HTMLDivElement>('pick-banner');
 const elBtnPickCancel = $<HTMLButtonElement>('btn-pick-cancel');
 const elIdleOverlay = $<HTMLDivElement>('idle-overlay');
@@ -111,6 +114,8 @@ const elDrawerLogs = $<HTMLElement>('drawer-logs');
 const elDrawerView = $<HTMLElement>('drawer-view');
 
 // Drawer 1: Input & Clipboard
+const elBtnAutosyncOn = $<HTMLButtonElement>('btn-autosync-on');
+const elBtnAutosyncOff = $<HTMLButtonElement>('btn-autosync-off');
 const elInputText = $<HTMLInputElement>('input-text');
 const elBtnSendText = $<HTMLButtonElement>('btn-send-text');
 const elBtnKeyEnter = $<HTMLButtonElement>('btn-key-enter');
@@ -434,6 +439,8 @@ function applyStatus(status: StreamStatus, triggerStream = true) {
   }
 
   elBtnLogStream.textContent = status.logsStreaming ? '停止监听' : '开始监听';
+  elBtnAutosyncOn.classList.toggle('active', status.autoSyncClipboard !== false);
+  elBtnAutosyncOff.classList.toggle('active', status.autoSyncClipboard === false);
   applyViewportSizing();
 
   if (status.manuallyStopped) {
@@ -673,6 +680,8 @@ elScreenBox.addEventListener('pointerup', async (ev) => {
   if (dist < 14) {
     renderAgentCursor({ id: 'u', kind: 'tap', x: end.x, y: end.y, method: 'user', ts: Date.now() });
     await app.callServerTool({ name: 'ios_app_touch', arguments: { kind: 'tap', x: end.x, y: end.y } }).catch(() => undefined);
+    // Focus hidden IME proxy so user can immediately type Chinese/English or press Cmd+V/C on the phone screen
+    elImeProxy.focus({ preventScroll: true });
   } else {
     const durSec = Math.max(0.15, Math.min(1.5, (Date.now() - start.ts) / 1000));
     renderAgentCursor({ id: 'u', kind: 'swipe', x: start.x, y: start.y, x2: end.x, y2: end.y, method: 'user', ts: Date.now() });
@@ -844,8 +853,153 @@ elBtnShake.addEventListener('click', async () => {
 });
 
 // ---------------------------------------------------------------------------
+// Direct Screen Keyboard / Chinese IME Proxy & Cmd+V / Cmd+C
+// ---------------------------------------------------------------------------
+let imeComposing = false;
+let asciiBuffer = '';
+let asciiFlushTimer: number | null = null;
+let pasteHandledAt = 0;
+
+function flushAsciiBuffer() {
+  if (asciiFlushTimer !== null) {
+    window.clearTimeout(asciiFlushTimer);
+    asciiFlushTimer = null;
+  }
+  const pending = asciiBuffer;
+  asciiBuffer = '';
+  if (!pending) return;
+  void app.callServerTool({ name: 'ios_app_touch', arguments: { kind: 'type', text: pending } }).catch((err) => {
+    showToast(`输入失败: ${String(err)}`, 'error');
+  });
+}
+
+elImeProxy.addEventListener('focus', () => {
+  if (elIdleOverlay.classList.contains('hidden')) {
+    elKbPill.classList.remove('hidden');
+  }
+});
+elImeProxy.addEventListener('blur', () => {
+  flushAsciiBuffer();
+  elKbPill.classList.add('hidden');
+});
+
+elImeProxy.addEventListener('compositionstart', () => {
+  imeComposing = true;
+  flushAsciiBuffer();
+});
+
+elImeProxy.addEventListener('compositionend', (ev) => {
+  imeComposing = false;
+  const committed = (ev.data || elImeProxy.value || '').trim();
+  elImeProxy.value = '';
+  if (!committed) return;
+  showToast(`正在输入「${committed.slice(0, 16)}」…`, 'info', 1400);
+  void app.callServerTool({ name: 'ios_app_touch', arguments: { kind: 'type', text: committed } }).catch((err) => {
+    showToast(`中文输入失败: ${String(err)}`, 'error');
+  });
+});
+
+elImeProxy.addEventListener('input', () => {
+  if (imeComposing) return;
+  const val = elImeProxy.value;
+  elImeProxy.value = '';
+  if (!val) return;
+  // Non-ASCII direct input (e.g. macOS emoji picker or direct CJK paste) goes immediately
+  if (!/^[\x20-\x7E]+$/.test(val)) {
+    flushAsciiBuffer();
+    void app.callServerTool({ name: 'ios_app_touch', arguments: { kind: 'type', text: val } }).catch((err) => {
+      showToast(`输入失败: ${String(err)}`, 'error');
+    });
+    return;
+  }
+  asciiBuffer += val;
+  if (asciiFlushTimer !== null) window.clearTimeout(asciiFlushTimer);
+  asciiFlushTimer = window.setTimeout(flushAsciiBuffer, 110);
+});
+
+elImeProxy.addEventListener('paste', (ev) => {
+  ev.preventDefault();
+  pasteHandledAt = Date.now();
+  flushAsciiBuffer();
+  const pasted = ev.clipboardData?.getData('text/plain');
+  elImeProxy.value = '';
+  showToast('正在粘贴到模拟器…', 'info', 1400);
+  void app
+    .callServerTool({
+      name: 'ios_app_touch',
+      arguments: pasted !== undefined && pasted.length > 0 ? { kind: 'paste', text: pasted } : { kind: 'paste' },
+    })
+    .then(() => showToast('已粘贴到模拟器输入框', 'success', 1800))
+    .catch((err) => showToast(`粘贴失败: ${String(err)}`, 'error'));
+});
+
+elImeProxy.addEventListener('keydown', (ev) => {
+  if (imeComposing) return;
+
+  if (ev.key === 'Escape') {
+    elImeProxy.blur();
+    return;
+  }
+
+  if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === 'c') {
+    ev.preventDefault();
+    void app
+      .callServerTool({ name: 'ios_app_touch', arguments: { kind: 'copy_to_mac' } })
+      .then((res) => {
+        const sc = res.structuredContent as { text?: string } | undefined;
+        showToast(`已复制模拟器内容到 Mac 剪贴板（${sc?.text?.length ?? 0} 字符）`, 'success', 2400);
+      })
+      .catch((err) => showToast(`复制失败: ${String(err)}`, 'error'));
+    return;
+  }
+
+  if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === 'v') {
+    // Wait a tick for native `paste` event; if sandbox suppresses `paste`, read Mac pbpaste via backend
+    window.setTimeout(() => {
+      if (Date.now() - pasteHandledAt < 180) return;
+      flushAsciiBuffer();
+      void app
+        .callServerTool({ name: 'ios_app_touch', arguments: { kind: 'paste' } })
+        .then(() => showToast('已将 Mac 剪贴板粘贴到模拟器', 'success', 1800))
+        .catch((err) => showToast(`粘贴失败: ${String(err)}`, 'error'));
+    }, 60);
+    return;
+  }
+
+  if (ev.key === 'Enter') {
+    ev.preventDefault();
+    flushAsciiBuffer();
+    void app.callServerTool({ name: 'ios_app_touch', arguments: { kind: 'button', button: 'enter' } });
+  } else if (ev.key === 'Backspace') {
+    ev.preventDefault();
+    flushAsciiBuffer();
+    void app.callServerTool({ name: 'ios_app_touch', arguments: { kind: 'button', button: 'delete' } });
+  }
+});
+
+// ---------------------------------------------------------------------------
 // Drawer 1: Input & Clipboard
 // ---------------------------------------------------------------------------
+elBtnAutosyncOn.addEventListener('click', async () => {
+  try {
+    await app.callServerTool({ name: 'ios_app_touch', arguments: { kind: 'clipboard_auto_sync', enabled: true } });
+    elBtnAutosyncOn.classList.add('active');
+    elBtnAutosyncOff.classList.remove('active');
+    showToast('已开启 Mac 与模拟器剪贴板自动双向同步', 'success', 2500);
+  } catch (err) {
+    showToast(`开启失败: ${String(err)}`, 'error');
+  }
+});
+elBtnAutosyncOff.addEventListener('click', async () => {
+  try {
+    await app.callServerTool({ name: 'ios_app_touch', arguments: { kind: 'clipboard_auto_sync', enabled: false } });
+    elBtnAutosyncOff.classList.add('active');
+    elBtnAutosyncOn.classList.remove('active');
+    showToast('已关闭剪贴板自动同步', 'info', 2000);
+  } catch (err) {
+    showToast(`关闭失败: ${String(err)}`, 'error');
+  }
+});
 async function sendTextInput() {
   const text = elInputText.value;
   if (!text) return;
