@@ -8,33 +8,32 @@
   </head>
   <body>
     <div id="app" class="app-shell">
-      <!-- Top Control Header -->
+      <!-- Top Header: Device Picker + One-Click Stop & Clean -->
       <header class="topbar">
         <div class="device-group">
           <span id="status-dot" class="status-dot idle" title="连接状态"></span>
           <select id="device-select" class="device-select" title="切换 iOS 模拟器或 USB 真机"></select>
-          <button id="btn-refresh" class="icon-btn" title="刷新设备与状态" aria-label="刷新">
+          <button id="btn-refresh" class="icon-btn" title="刷新设备列表与连接状态" aria-label="刷新">
             <svg class="ic" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
           </button>
         </div>
 
-        <!-- Prominent One-Click Stop & Clean Cache Split Button -->
         <div class="stop-clean-group">
-          <button id="btn-stop-clean" class="danger-pill" title="一键停止所有后台推流、日志、WDA 隧道进程并清空插件缓存">
+          <button id="btn-stop-clean" class="danger-pill" title="立即停止后台推流、日志与隧道进程，并清空插件缓存">
             <svg class="ic" viewBox="0 0 24 24"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></svg>
-            <span>停止并清缓存</span>
+            <span>关闭并清缓存</span>
           </button>
-          <button id="btn-stop-menu" class="danger-caret" title="更多关闭与清理选项" aria-label="更多清理选项">
+          <button id="btn-stop-menu" class="danger-caret" title="选择清理范围" aria-label="清理选项">
             <svg class="ic-xs" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></svg>
           </button>
           <div id="stop-menu" class="dropdown hidden">
             <button id="opt-stop-clean-only" class="dropdown-item">
-              <strong>停止流并清理缓存</strong>
-              <span>杀死推流、日志与 WDA 进程，清空截图和临时缓存（保留模拟器）</span>
+              <strong>停止推流并清理缓存</strong>
+              <span>停掉后台画面流、日志与 WDA 隧道并清空缓存，保留模拟器运行</span>
             </button>
             <button id="opt-shutdown-clean" class="dropdown-item danger">
-              <strong>关闭模拟器并彻底清缓存</strong>
-              <span>停止全部进程、清理缓存并执行 simctl shutdown 释放内存</span>
+              <strong>关闭模拟器并彻底清理</strong>
+              <span>停止全部后台进程、清空缓存，并关闭当前模拟器释放内存</span>
             </button>
             <div class="dropdown-divider"></div>
             <div id="dropdown-cache-meta" class="dropdown-meta">缓存统计加载中…</div>
@@ -42,60 +41,35 @@
         </div>
       </header>
 
-      <!-- Display Controls Bar (dsh-ios parity: Fit / S M L / Zoom / Frame style) -->
-      <div class="viewbar" aria-label="视图与缩放控制">
-        <div class="seg-group" role="group" aria-label="尺寸预设">
-          <button id="size-fit" class="seg-btn active" title="自适应侧边栏高度">适应</button>
-          <button id="size-s" class="seg-btn" title="小号视图 (260px)">S</button>
-          <button id="size-m" class="seg-btn" title="中号视图 (320px)">M</button>
-          <button id="size-l" class="seg-btn" title="大号视图 (390px)">L</button>
-        </div>
-
-        <div class="zoom-group" role="group" aria-label="缩放比例">
-          <button id="btn-zoom-out" class="mini-btn" title="缩小 (-10%)" aria-label="缩小">
-            <svg class="ic-xs" viewBox="0 0 24 24"><line x1="5" y1="12" x2="19" y2="12"/></svg>
-          </button>
-          <span id="zoom-label" class="zoom-label">适应</span>
-          <button id="btn-zoom-in" class="mini-btn" title="放大 (+10%)" aria-label="放大">
-            <svg class="ic-xs" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-          </button>
-        </div>
-
-        <div class="seg-group" role="group" aria-label="机身外壳样式">
-          <button id="frame-shell" class="seg-btn active" title="拟真机身（带灵动岛与底部指示条）">拟真</button>
-          <button id="frame-bezel" class="seg-btn" title="简洁细边框">边框</button>
-          <button id="frame-none" class="seg-btn" title="无边框纯画面">无框</button>
-        </div>
-      </div>
-
-      <!-- Toast Banner -->
+      <!-- Feedback Toast -->
       <div id="toast" class="toast hidden" role="status"></div>
 
-      <!-- Main Simulator Viewport -->
+      <!-- Maximized Live Phone Stage -->
       <main id="stage-wrap" class="stage-wrap mode-fit">
         <div id="phone-frame" class="phone-frame style-shell">
           <div id="screen-box" class="screen-box">
             <div class="shell-island" aria-hidden="true"></div>
-            <img id="live-img" class="live-img hidden" alt="iOS Simulator Screen" draggable="false" />
+            <img id="live-img" class="live-img hidden" alt="iOS 模拟器实时画面" draggable="false" />
             <svg id="cursor-layer" class="cursor-layer" viewBox="0 0 402 874" preserveAspectRatio="none"></svg>
             <div class="shell-home-bar" aria-hidden="true"></div>
 
-            <!-- Pick Mode Banner -->
+            <!-- Self-Explanatory Pick Mode Banner with Explicit Cancel -->
             <div id="pick-banner" class="pick-banner hidden">
-              拾取模式：点击画面任意元素，将节点信息与当前截屏附带到下一条对话
+              <span class="pick-banner-text">请点击屏幕上的目标组件（不会触发 App 点击），将其信息与截图附到对话框</span>
+              <button id="btn-pick-cancel" class="pick-cancel-btn">取消</button>
             </div>
 
-            <!-- Stopped / Idle Overlay -->
+            <!-- Idle / Stopped Overlay -->
             <div id="idle-overlay" class="idle-overlay">
               <div class="idle-icon" id="idle-icon">
                 <svg class="ic-lg" viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="3"/><line x1="10" y1="18" x2="14" y2="18"/></svg>
               </div>
               <div class="idle-title" id="idle-title">正在连接 iOS 模拟器…</div>
-              <div class="idle-sub" id="idle-sub">支持实时触控、AXe + Vision OCR 定位、Agent 光标与一键清缓存</div>
+              <div class="idle-sub" id="idle-sub">连接后可直接在侧边栏点击拖拽、发截图给 AI 或一键清理缓存</div>
               <div class="idle-actions">
                 <button id="btn-resume" class="primary-btn">
                   <svg class="ic" viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"/></svg>
-                  <span>连接并开始实时画面</span>
+                  <span>连接并恢复画面</span>
                 </button>
                 <button id="btn-boot-sim" class="secondary-btn hidden">启动默认 iPhone 模拟器</button>
               </div>
@@ -104,99 +78,130 @@
         </div>
       </main>
 
-      <!-- Action Toolbar (Pure Monochrome SVG Icons, Zero Emojis) -->
-      <section class="toolbar" aria-label="设备与调试操作">
-        <button id="btn-home" class="tool-btn" title="Home 键（返回主屏幕）">
-          <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><rect x="9" y="9" width="6" height="6" rx="1.2"/></svg>
-          <span>Home</span>
-        </button>
-        <button id="btn-lock" class="tool-btn" title="电源 / 锁屏键">
-          <svg class="ic" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
-          <span>锁屏</span>
-        </button>
-        <button id="btn-rotate" class="tool-btn" title="旋转设备方向（横竖屏切换）">
-          <svg class="ic" viewBox="0 0 24 24"><path d="M21 2v6h-6"/><path d="M3 12a9 9 0 0 1 15-6.7L21 8"/><path d="M3 22v-6h6"/><path d="M21 12a9 9 0 0 1-15 6.7L3 16"/></svg>
-          <span>旋转</span>
-        </button>
-        <button id="btn-shake" class="tool-btn" title="摇一摇（触发调试菜单或撤销）">
-          <svg class="ic" viewBox="0 0 24 24"><rect x="7" y="4" width="10" height="16" rx="2"/><path d="M3 8c-1 2.5-1 5.5 0 8"/><path d="M21 8c1 2.5 1 5.5 0 8"/></svg>
-          <span>摇一摇</span>
-        </button>
-        <button id="btn-attach-shot" class="tool-btn" title="截取当前模拟器画面，并作为图片上下文挂到你下一条对话消息">
-          <svg class="ic" viewBox="0 0 24 24"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
-          <span>截屏发对话</span>
-        </button>
-        <button id="btn-pick" class="tool-btn" title="元素拾取：点击画面组件，把无障碍节点与截屏一起挂到下一条对话">
-          <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><line x1="12" y1="2" x2="12" y2="6"/><line x1="12" y1="18" x2="12" y2="22"/><line x1="2" y1="12" x2="6" y2="12"/><line x1="18" y1="12" x2="22" y2="12"/></svg>
-          <span>拾取元素</span>
-        </button>
-        <button id="btn-theme-toggle" class="tool-btn" title="切换模拟器深色 / 浅色外观">
-          <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor" stroke="none"/></svg>
-          <span>深/浅色</span>
-        </button>
-        <button id="btn-statusbar" class="tool-btn" title="切换 9:41 满电干净状态栏">
-          <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/></svg>
-          <span>9:41</span>
-        </button>
-        <button id="btn-toggle-type" class="tool-btn" title="向当前聚焦输入框发送中英文文本">
-          <svg class="ic" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="6" y1="9" x2="6.01" y2="9"/><line x1="10" y1="9" x2="10.01" y2="9"/><line x1="14" y1="9" x2="14.01" y2="9"/><line x1="18" y1="9" x2="18.01" y2="9"/><line x1="7" y1="15" x2="17" y2="15"/></svg>
-          <span>输入</span>
-        </button>
-        <button id="btn-toggle-clip" class="tool-btn" title="与模拟器双向同步剪贴板">
-          <svg class="ic" viewBox="0 0 24 24"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/></svg>
-          <span>剪贴板</span>
-        </button>
-        <button id="btn-toggle-debug" class="tool-btn" title="调试面板（Deep Link / 动态字号 / 模拟推送 / USB 真机）">
-          <svg class="ic" viewBox="0 0 24 24"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="2" y1="14" x2="6" y2="14"/><line x1="10" y1="8" x2="14" y2="8"/><line x1="18" y1="16" x2="22" y2="16"/></svg>
-          <span>调试</span>
-        </button>
-        <button id="btn-toggle-logs" class="tool-btn" title="实时 iOS 系统统一日志">
-          <svg class="ic" viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
-          <span>日志</span>
-        </button>
-      </section>
+      <!-- Bottom Control Deck: 3 Clear, Self-Explanatory Tiers -->
+      <section class="control-deck" aria-label="控制面板">
+        <!-- Tier 1: AI Collaboration (Primary Actions) -->
+        <div class="deck-row ai-row">
+          <button
+            id="btn-attach-shot"
+            class="ai-btn"
+            title="截取当前模拟器画面，作为图片附件挂到你下一条对话消息中"
+          >
+            <svg class="ic" viewBox="0 0 24 24"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+            <span>截图发给 AI</span>
+          </button>
+          <button
+            id="btn-pick"
+            class="ai-btn"
+            title="开启后点击画面中的按钮或文字（不触发 App 点击），将组件位置、名称和截图附到下一条对话"
+          >
+            <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><line x1="12" y1="2" x2="12" y2="6"/><line x1="12" y1="18" x2="12" y2="22"/><line x1="2" y1="12" x2="6" y2="12"/><line x1="18" y1="12" x2="22" y2="12"/></svg>
+            <span>点选组件发给 AI</span>
+          </button>
+        </div>
 
-      <!-- Collapsible Type Input Bar -->
-      <section id="drawer-type" class="drawer hidden">
-        <div class="drawer-row">
-          <input id="input-text" class="text-input" type="text" placeholder="输入中英文文本并按回车发送到当前输入框…" />
-          <button id="btn-send-text" class="primary-btn small">发送</button>
-          <button id="btn-key-enter" class="secondary-btn small" title="发送回车键">回车</button>
-          <button id="btn-key-del" class="secondary-btn small" title="发送退格键">退格</button>
+        <!-- Tier 2: Device Hardware Controls (dsh-ios parity) -->
+        <div class="deck-row hw-row">
+          <button id="btn-home" class="hw-btn" title="返回 iOS 主屏幕">
+            <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><rect x="9" y="9" width="6" height="6" rx="1.2"/></svg>
+            <span>主屏幕</span>
+          </button>
+          <button id="btn-lock" class="hw-btn" title="锁屏 / 唤醒电源键">
+            <svg class="ic" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+            <span>锁屏</span>
+          </button>
+          <button id="btn-rotate" class="hw-btn" title="旋转设备方向（横竖屏切换）">
+            <svg class="ic" viewBox="0 0 24 24"><path d="M21 2v6h-6"/><path d="M3 12a9 9 0 0 1 15-6.7L21 8"/><path d="M3 22v-6h6"/><path d="M21 12a9 9 0 0 1-15 6.7L3 16"/></svg>
+            <span>旋转</span>
+          </button>
+          <button id="btn-shake" class="hw-btn" title="摇一摇（唤起调试菜单或撤销）">
+            <svg class="ic" viewBox="0 0 24 24"><rect x="7" y="4" width="10" height="16" rx="2"/><path d="M3 8c-1 2.5-1 5.5 0 8"/><path d="M21 8c1 2.5 1 5.5 0 8"/></svg>
+            <span>摇一摇</span>
+          </button>
+        </div>
+
+        <!-- Tier 3: Structured Feature Drawer Tabs -->
+        <div class="deck-row tab-row" role="tablist" aria-label="工具抽屉">
+          <button id="tab-input" class="tab-btn" role="tab" aria-selected="false" title="文字输入与剪贴板双向同步">
+            <svg class="ic" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="6" y1="9" x2="6.01" y2="9"/><line x1="10" y1="9" x2="10.01" y2="9"/><line x1="14" y1="9" x2="14.01" y2="9"/><line x1="18" y1="9" x2="18.01" y2="9"/><line x1="7" y1="15" x2="17" y2="15"/></svg>
+            <span>输入剪贴</span>
+          </button>
+          <button id="tab-env" class="tab-btn" role="tab" aria-selected="false" title="外观模式、9:41 状态栏、字号、Deep Link 与模拟推送">
+            <svg class="ic" viewBox="0 0 24 24"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="2" y1="14" x2="6" y2="14"/><line x1="10" y1="8" x2="14" y2="8"/><line x1="18" y1="16" x2="22" y2="16"/></svg>
+            <span>外观环境</span>
+          </button>
+          <button id="tab-logs" class="tab-btn" role="tab" aria-selected="false" title="实时监听 iOS 系统日志">
+            <svg class="ic" viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+            <span>系统日志</span>
+          </button>
+          <button id="tab-view" class="tab-btn" role="tab" aria-selected="false" title="画面缩放、机身外观、方向旋转与 USB 真机">
+            <svg class="ic" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><line x1="9" y1="3" x2="9" y2="21"/></svg>
+            <span>视图真机</span>
+          </button>
         </div>
       </section>
 
-      <!-- Collapsible Clipboard Drawer -->
-      <section id="drawer-clip" class="drawer hidden">
-        <div class="drawer-block">
-          <label class="field-label">模拟器剪贴板同步（simctl pbcopy / pbpaste）</label>
-          <div class="drawer-row">
-            <input id="input-clip" class="text-input" type="text" placeholder="输入文本写入模拟器剪贴板，或点击右侧读取…" />
-            <button id="btn-clip-set" class="secondary-btn small">写入模拟器</button>
-            <button id="btn-clip-get" class="secondary-btn small">读取</button>
-          </div>
-        </div>
-      </section>
-
-      <!-- Collapsible Debug Tools Drawer -->
-      <section id="drawer-debug" class="drawer hidden">
+      <!-- Drawer 1: Input & Clipboard -->
+      <section id="drawer-input" class="drawer hidden">
         <div class="drawer-grid">
           <div class="drawer-block">
-            <label class="field-label">Deep Link / URL</label>
+            <label class="field-label">发送文本到当前输入框（支持中英文）</label>
             <div class="drawer-row">
-              <input id="input-deeplink" class="text-input" type="text" placeholder="myapp://path 或 https://..." />
-              <button id="btn-open-url" class="secondary-btn small">打开</button>
+              <input id="input-text" class="text-input" type="text" placeholder="输入内容后按回车发送…" />
+              <button id="btn-send-text" class="primary-btn small">发送</button>
+              <button id="btn-key-enter" class="secondary-btn small">回车</button>
+              <button id="btn-key-del" class="secondary-btn small">退格</button>
             </div>
           </div>
 
           <div class="drawer-block">
-            <label class="field-label">动态字体大小 (Dynamic Type)</label>
+            <label class="field-label">剪贴板双向同步（Mac 与模拟器互通）</label>
+            <div class="drawer-row">
+              <button id="btn-clip-push-mac" class="secondary-btn small flex-1">Mac 剪贴板 → 模拟器</button>
+              <button id="btn-clip-pull-mac" class="secondary-btn small flex-1">模拟器 → Mac 剪贴板</button>
+            </div>
+            <div class="drawer-row">
+              <input id="input-clip" class="text-input" type="text" placeholder="自定义写入模拟器剪贴板，或点右侧读取查看…" />
+              <button id="btn-clip-set" class="secondary-btn small">写入</button>
+              <button id="btn-clip-get" class="secondary-btn small">读取</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Drawer 2: Appearance & Environment (Self-Explanatory Labeled Rows) -->
+      <section id="drawer-env" class="drawer hidden">
+        <div class="drawer-grid">
+          <div class="setting-row">
+            <div class="setting-meta">
+              <span class="setting-title">外观模式</span>
+              <span class="setting-desc">切换模拟器深色或浅色主题</span>
+            </div>
+            <div class="seg-group">
+              <button id="btn-appearance-light" class="seg-btn">浅色</button>
+              <button id="btn-appearance-dark" class="seg-btn">深色</button>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-meta">
+              <span class="setting-title">演示状态栏</span>
+              <span class="setting-desc">固定为 9:41 满电满格，适合截图演示</span>
+            </div>
+            <div class="seg-group">
+              <button id="btn-sb-clean" class="seg-btn">9:41 干净态</button>
+              <button id="btn-sb-clear" class="seg-btn">恢复默认</button>
+            </div>
+          </div>
+
+          <div class="drawer-block">
+            <label class="field-label">系统动态字体大小</label>
             <div class="drawer-row">
               <select id="select-font-size" class="text-input">
-                <option value="large">Large (默认)</option>
-                <option value="small">Small</option>
-                <option value="extra-large">Extra Large</option>
-                <option value="extra-extra-extra-large">XXXL</option>
+                <option value="large">标准（默认）</option>
+                <option value="small">较小</option>
+                <option value="extra-large">较大</option>
+                <option value="extra-extra-extra-large">特大 (XXXL)</option>
                 <option value="accessibility-large">无障碍大号</option>
                 <option value="accessibility-extra-extra-extra-large">无障碍超大</option>
               </select>
@@ -205,34 +210,99 @@
           </div>
 
           <div class="drawer-block">
-            <label class="field-label">模拟推送通知 (Push)</label>
+            <label class="field-label">打开 Deep Link / 网页链接</label>
             <div class="drawer-row">
-              <input id="input-push-bundle" class="text-input" type="text" placeholder="Bundle ID (如 com.example.app)" />
-              <input id="input-push-body" class="text-input" type="text" placeholder="推送内容" />
-              <button id="btn-send-push" class="secondary-btn small">推送</button>
+              <input id="input-deeplink" class="text-input" type="text" placeholder="myapp://path 或 https://..." />
+              <button id="btn-open-url" class="secondary-btn small">打开</button>
             </div>
           </div>
 
           <div class="drawer-block">
-            <label class="field-label">USB 真机隧道 (WebDriverAgent via iproxy)</label>
+            <label class="field-label">发送模拟推送通知</label>
             <div class="drawer-row">
-              <span id="wda-status-text" class="muted-text">未连接</span>
-              <button id="btn-wda-connect" class="secondary-btn small">连接 USB 真机</button>
-              <button id="btn-wda-disconnect" class="secondary-btn small hidden">断开隧道</button>
+              <input id="input-push-bundle" class="text-input" type="text" placeholder="Bundle ID（如 com.example.app）" />
+              <input id="input-push-body" class="text-input" type="text" placeholder="推送文案" />
+              <button id="btn-send-push" class="secondary-btn small">发送</button>
             </div>
           </div>
         </div>
       </section>
 
-      <!-- Collapsible Live Log Drawer -->
+      <!-- Drawer 3: Live Unified Logs -->
       <section id="drawer-logs" class="drawer hidden">
         <div class="drawer-row">
-          <input id="input-log-process" class="text-input" type="text" placeholder="按进程过滤 (可选，如 Runner)" />
+          <input id="input-log-process" class="text-input" type="text" placeholder="按进程名过滤（如 Runner）" />
           <input id="input-log-filter" class="text-input" type="text" placeholder="关键词过滤" />
-          <button id="btn-log-stream" class="secondary-btn small">开始日志</button>
+          <button id="btn-log-stream" class="secondary-btn small">开始监听</button>
           <button id="btn-log-clear" class="secondary-btn small">清空</button>
         </div>
-        <pre id="log-output" class="log-output">点击“开始日志”监听实时 unified logs…</pre>
+        <pre id="log-output" class="log-output">点击“开始监听”查看实时 iOS 系统日志…</pre>
+      </section>
+
+      <!-- Drawer 4: View Settings & USB Physical Device -->
+      <section id="drawer-view" class="drawer hidden">
+        <div class="drawer-grid">
+          <div class="setting-row">
+            <div class="setting-meta">
+              <span class="setting-title">画面尺寸</span>
+              <span class="setting-desc">自适应侧边栏，或固定缩放比例</span>
+            </div>
+            <div class="seg-group">
+              <button id="size-fit" class="seg-btn active">自适应</button>
+              <button id="size-s" class="seg-btn">小</button>
+              <button id="size-m" class="seg-btn">中</button>
+              <button id="size-l" class="seg-btn">大</button>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-meta">
+              <span class="setting-title">精细缩放</span>
+              <span class="setting-desc">按逻辑宽度 50%–125% 调整</span>
+            </div>
+            <div class="zoom-group">
+              <button id="btn-zoom-out" class="mini-btn" aria-label="缩小">
+                <svg class="ic-xs" viewBox="0 0 24 24"><line x1="5" y1="12" x2="19" y2="12"/></svg>
+              </button>
+              <span id="zoom-label" class="zoom-label">自适应</span>
+              <button id="btn-zoom-in" class="mini-btn" aria-label="放大">
+                <svg class="ic-xs" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+              </button>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-meta">
+              <span class="setting-title">机身外观</span>
+              <span class="setting-desc">选择是否显示手机边框与灵动岛</span>
+            </div>
+            <div class="seg-group">
+              <button id="frame-shell" class="seg-btn active">拟真机身</button>
+              <button id="frame-bezel" class="seg-btn">简洁边框</button>
+              <button id="frame-none" class="seg-btn">无边框</button>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-meta">
+              <span class="setting-title">方向旋转</span>
+              <span class="setting-desc">按指定方向旋转 90°</span>
+            </div>
+            <div class="seg-group">
+              <button id="btn-rotate-left" class="seg-btn">向左转</button>
+              <button id="btn-rotate-right" class="seg-btn">向右转</button>
+            </div>
+          </div>
+
+          <div class="drawer-block">
+            <label class="field-label">USB 真机连接（通过 iproxy 桥接 WebDriverAgent）</label>
+            <div class="drawer-row">
+              <span id="wda-status-text" class="muted-text">未连接 USB 真机</span>
+              <button id="btn-wda-connect" class="secondary-btn small">连接真机</button>
+              <button id="btn-wda-disconnect" class="secondary-btn small hidden">断开隧道</button>
+            </div>
+          </div>
+        </div>
       </section>
 
       <!-- Compact Footer Status Bar -->

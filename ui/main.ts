@@ -76,7 +76,72 @@ const elOptStopCleanOnly = $<HTMLButtonElement>('opt-stop-clean-only');
 const elOptShutdownClean = $<HTMLButtonElement>('opt-shutdown-clean');
 const elDropdownCacheMeta = $<HTMLDivElement>('dropdown-cache-meta');
 
-// View controls (dsh-ios parity)
+const elToast = $<HTMLDivElement>('toast');
+const elStageWrap = $<HTMLElement>('stage-wrap');
+const elPhoneFrame = $<HTMLDivElement>('phone-frame');
+const elScreenBox = $<HTMLDivElement>('screen-box');
+const elLiveImg = $<HTMLImageElement>('live-img');
+const elCursorLayer = document.getElementById('cursor-layer') as unknown as SVGSVGElement;
+const elPickBanner = $<HTMLDivElement>('pick-banner');
+const elBtnPickCancel = $<HTMLButtonElement>('btn-pick-cancel');
+const elIdleOverlay = $<HTMLDivElement>('idle-overlay');
+const elIdleIcon = $<HTMLDivElement>('idle-icon');
+const elIdleTitle = $<HTMLDivElement>('idle-title');
+const elIdleSub = $<HTMLDivElement>('idle-sub');
+const elBtnResume = $<HTMLButtonElement>('btn-resume');
+const elBtnBootSim = $<HTMLButtonElement>('btn-boot-sim');
+
+// Tier 1 & Tier 2
+const elBtnAttachShot = $<HTMLButtonElement>('btn-attach-shot');
+const elBtnPick = $<HTMLButtonElement>('btn-pick');
+const elBtnHome = $<HTMLButtonElement>('btn-home');
+const elBtnLock = $<HTMLButtonElement>('btn-lock');
+const elBtnRotate = $<HTMLButtonElement>('btn-rotate');
+const elBtnShake = $<HTMLButtonElement>('btn-shake');
+
+// Tier 3 Tabs & Drawers
+const elTabInput = $<HTMLButtonElement>('tab-input');
+const elTabEnv = $<HTMLButtonElement>('tab-env');
+const elTabLogs = $<HTMLButtonElement>('tab-logs');
+const elTabView = $<HTMLButtonElement>('tab-view');
+
+const elDrawerInput = $<HTMLElement>('drawer-input');
+const elDrawerEnv = $<HTMLElement>('drawer-env');
+const elDrawerLogs = $<HTMLElement>('drawer-logs');
+const elDrawerView = $<HTMLElement>('drawer-view');
+
+// Drawer 1: Input & Clipboard
+const elInputText = $<HTMLInputElement>('input-text');
+const elBtnSendText = $<HTMLButtonElement>('btn-send-text');
+const elBtnKeyEnter = $<HTMLButtonElement>('btn-key-enter');
+const elBtnKeyDel = $<HTMLButtonElement>('btn-key-del');
+const elBtnClipPushMac = $<HTMLButtonElement>('btn-clip-push-mac');
+const elBtnClipPullMac = $<HTMLButtonElement>('btn-clip-pull-mac');
+const elInputClip = $<HTMLInputElement>('input-clip');
+const elBtnClipSet = $<HTMLButtonElement>('btn-clip-set');
+const elBtnClipGet = $<HTMLButtonElement>('btn-clip-get');
+
+// Drawer 2: Appearance & Environment
+const elBtnAppearanceLight = $<HTMLButtonElement>('btn-appearance-light');
+const elBtnAppearanceDark = $<HTMLButtonElement>('btn-appearance-dark');
+const elBtnSbClean = $<HTMLButtonElement>('btn-sb-clean');
+const elBtnSbClear = $<HTMLButtonElement>('btn-sb-clear');
+const elSelectFontSize = $<HTMLSelectElement>('select-font-size');
+const elBtnApplyFont = $<HTMLButtonElement>('btn-apply-font');
+const elInputDeeplink = $<HTMLInputElement>('input-deeplink');
+const elBtnOpenUrl = $<HTMLButtonElement>('btn-open-url');
+const elInputPushBundle = $<HTMLInputElement>('input-push-bundle');
+const elInputPushBody = $<HTMLInputElement>('input-push-body');
+const elBtnSendPush = $<HTMLButtonElement>('btn-send-push');
+
+// Drawer 3: Logs
+const elInputLogProcess = $<HTMLInputElement>('input-log-process');
+const elInputLogFilter = $<HTMLInputElement>('input-log-filter');
+const elBtnLogStream = $<HTMLButtonElement>('btn-log-stream');
+const elBtnLogClear = $<HTMLButtonElement>('btn-log-clear');
+const elLogOutput = $<HTMLPreElement>('log-output');
+
+// Drawer 4: View & USB Physical Device
 const elSizeFit = $<HTMLButtonElement>('size-fit');
 const elSizeS = $<HTMLButtonElement>('size-s');
 const elSizeM = $<HTMLButtonElement>('size-m');
@@ -87,66 +152,11 @@ const elZoomLabel = $<HTMLSpanElement>('zoom-label');
 const elFrameShell = $<HTMLButtonElement>('frame-shell');
 const elFrameBezel = $<HTMLButtonElement>('frame-bezel');
 const elFrameNone = $<HTMLButtonElement>('frame-none');
-
-const elToast = $<HTMLDivElement>('toast');
-const elStageWrap = $<HTMLElement>('stage-wrap');
-const elPhoneFrame = $<HTMLDivElement>('phone-frame');
-const elScreenBox = $<HTMLDivElement>('screen-box');
-const elLiveImg = $<HTMLImageElement>('live-img');
-const elCursorLayer = document.getElementById('cursor-layer') as unknown as SVGSVGElement;
-const elPickBanner = $<HTMLDivElement>('pick-banner');
-const elIdleOverlay = $<HTMLDivElement>('idle-overlay');
-const elIdleIcon = $<HTMLDivElement>('idle-icon');
-const elIdleTitle = $<HTMLDivElement>('idle-title');
-const elIdleSub = $<HTMLDivElement>('idle-sub');
-const elBtnResume = $<HTMLButtonElement>('btn-resume');
-const elBtnBootSim = $<HTMLButtonElement>('btn-boot-sim');
-
-// Toolbar buttons
-const elBtnHome = $<HTMLButtonElement>('btn-home');
-const elBtnLock = $<HTMLButtonElement>('btn-lock');
-const elBtnRotate = $<HTMLButtonElement>('btn-rotate');
-const elBtnShake = $<HTMLButtonElement>('btn-shake');
-const elBtnAttachShot = $<HTMLButtonElement>('btn-attach-shot');
-const elBtnPick = $<HTMLButtonElement>('btn-pick');
-const elBtnThemeToggle = $<HTMLButtonElement>('btn-theme-toggle');
-const elBtnStatusbar = $<HTMLButtonElement>('btn-statusbar');
-const elBtnToggleType = $<HTMLButtonElement>('btn-toggle-type');
-const elBtnToggleClip = $<HTMLButtonElement>('btn-toggle-clip');
-const elBtnToggleDebug = $<HTMLButtonElement>('btn-toggle-debug');
-const elBtnToggleLogs = $<HTMLButtonElement>('btn-toggle-logs');
-
-// Drawers
-const elDrawerType = $<HTMLElement>('drawer-type');
-const elDrawerClip = $<HTMLElement>('drawer-clip');
-const elDrawerDebug = $<HTMLElement>('drawer-debug');
-const elDrawerLogs = $<HTMLElement>('drawer-logs');
-
-const elInputText = $<HTMLInputElement>('input-text');
-const elBtnSendText = $<HTMLButtonElement>('btn-send-text');
-const elBtnKeyEnter = $<HTMLButtonElement>('btn-key-enter');
-const elBtnKeyDel = $<HTMLButtonElement>('btn-key-del');
-
-const elInputClip = $<HTMLInputElement>('input-clip');
-const elBtnClipSet = $<HTMLButtonElement>('btn-clip-set');
-const elBtnClipGet = $<HTMLButtonElement>('btn-clip-get');
-
-const elInputDeeplink = $<HTMLInputElement>('input-deeplink');
-const elBtnOpenUrl = $<HTMLButtonElement>('btn-open-url');
-const elSelectFontSize = $<HTMLSelectElement>('select-font-size');
-const elBtnApplyFont = $<HTMLButtonElement>('btn-apply-font');
-const elInputPushBundle = $<HTMLInputElement>('input-push-bundle');
-const elInputPushBody = $<HTMLInputElement>('input-push-body');
-const elBtnSendPush = $<HTMLButtonElement>('btn-send-push');
+const elBtnRotateLeft = $<HTMLButtonElement>('btn-rotate-left');
+const elBtnRotateRight = $<HTMLButtonElement>('btn-rotate-right');
 const elWdaStatusText = $<HTMLSpanElement>('wda-status-text');
 const elBtnWdaConnect = $<HTMLButtonElement>('btn-wda-connect');
 const elBtnWdaDisconnect = $<HTMLButtonElement>('btn-wda-disconnect');
-
-const elInputLogProcess = $<HTMLInputElement>('input-log-process');
-const elInputLogFilter = $<HTMLInputElement>('input-log-filter');
-const elBtnLogStream = $<HTMLButtonElement>('btn-log-stream');
-const elBtnLogClear = $<HTMLButtonElement>('btn-log-clear');
-const elLogOutput = $<HTMLPreElement>('log-output');
 
 const elFooterDevice = $<HTMLSpanElement>('footer-device');
 const elFooterStats = $<HTMLSpanElement>('footer-stats');
@@ -164,8 +174,6 @@ let fallbackPollTimer: number | null = null;
 let statusPollTimer: number | null = null;
 let useMcpFrameFallback = false;
 let pickMode = false;
-let darkModeNext: 'dark' | 'light' = 'dark';
-let statusBarCleanNext = true;
 let toastTimer: number | null = null;
 let logBuffer: string[] = [];
 
@@ -190,6 +198,13 @@ function showToast(message: string, tone: 'info' | 'success' | 'error' = 'info',
   }, durationMs);
 }
 
+function setPickMode(enabled: boolean) {
+  pickMode = enabled;
+  elBtnPick.classList.toggle('active', enabled);
+  elScreenBox.classList.toggle('pick-mode', enabled);
+  elPickBanner.classList.toggle('hidden', !enabled);
+}
+
 function applyViewportSizing() {
   const lw = currentStatus?.activeDevice?.logicalWidth || 402;
   const lh = currentStatus?.activeDevice?.logicalHeight || 874;
@@ -201,22 +216,22 @@ function applyViewportSizing() {
     elStageWrap.className = 'stage-wrap mode-fit';
     elPhoneFrame.style.width = '';
     elPhoneFrame.style.height = '100%';
-    elZoomLabel.textContent = '适应';
+    elZoomLabel.textContent = '自适应';
   } else {
     elStageWrap.className = 'stage-wrap mode-fixed';
     let targetW = Math.round((lw * zoomPct) / 100);
     if (sizeMode === 's') {
       elSizeS.classList.add('active');
       targetW = 240;
-      elZoomLabel.textContent = 'S';
+      elZoomLabel.textContent = '小';
     } else if (sizeMode === 'm') {
       elSizeM.classList.add('active');
       targetW = 310;
-      elZoomLabel.textContent = 'M';
+      elZoomLabel.textContent = '中';
     } else if (sizeMode === 'l') {
       elSizeL.classList.add('active');
       targetW = 390;
-      elZoomLabel.textContent = 'L';
+      elZoomLabel.textContent = '大';
     } else {
       elZoomLabel.textContent = `${zoomPct}%`;
     }
@@ -260,7 +275,7 @@ function setIdleState(mode: 'stopped' | 'no-device' | 'connecting' | 'live', det
   } else {
     elIdleIcon.innerHTML = ICON_SYNC;
     elIdleTitle.textContent = '正在建立实时画面流…';
-    elIdleSub.textContent = detail || '连接到本机 iOS Simulator';
+    elIdleSub.textContent = detail || '正在连接到本机 iOS Simulator';
     elBtnResume.classList.remove('hidden');
     elBtnBootSim.classList.add('hidden');
   }
@@ -406,20 +421,19 @@ function applyStatus(status: StreamStatus, triggerStream = true) {
 
   const procCount = status.activeProcesses.length;
   elFooterStats.textContent = `缓存 ${fmtBytes(status.cache.totalBytes)} (${status.cache.fileCount}) · ${procCount} 进程`;
-  elDropdownCacheMeta.textContent = `当前缓存：${fmtBytes(status.cache.totalBytes)} (${status.cache.fileCount} 文件) · 活跃进程：${procCount}`;
+  elDropdownCacheMeta.textContent = `当前缓存：${fmtBytes(status.cache.totalBytes)}（${status.cache.fileCount} 个文件）· 活跃进程：${procCount}`;
 
   if (status.wda.connected) {
     elWdaStatusText.textContent = `已连接 ${status.wda.deviceName ?? status.wda.udid} (:${status.wda.wdaPort})`;
     elBtnWdaConnect.classList.add('hidden');
     elBtnWdaDisconnect.classList.remove('hidden');
   } else {
-    elWdaStatusText.textContent = status.wda.error ? `未连接 (${status.wda.error.slice(0, 48)})` : '未连接 USB 真机';
+    elWdaStatusText.textContent = status.wda.error ? `未连接（${status.wda.error.slice(0, 48)}）` : '未连接 USB 真机';
     elBtnWdaConnect.classList.remove('hidden');
     elBtnWdaDisconnect.classList.add('hidden');
   }
 
-  elBtnLogStream.textContent = status.logsStreaming ? '停止日志' : '开始日志';
-  elBtnToggleLogs.classList.toggle('active', status.logsStreaming || !elDrawerLogs.classList.contains('hidden'));
+  elBtnLogStream.textContent = status.logsStreaming ? '停止监听' : '开始监听';
   applyViewportSizing();
 
   if (status.manuallyStopped) {
@@ -509,7 +523,7 @@ function appendLogLine(line: string) {
 function renderLogs() {
   const filter = elInputLogFilter.value.trim().toLowerCase();
   const visible = filter ? logBuffer.filter((l) => l.toLowerCase().includes(filter)) : logBuffer;
-  elLogOutput.textContent = visible.length > 0 ? visible.join('\n') : '(无匹配日志)';
+  elLogOutput.textContent = visible.length > 0 ? visible.join('\n') : '(暂无匹配日志)';
   elLogOutput.scrollTop = elLogOutput.scrollHeight;
 }
 
@@ -548,8 +562,23 @@ async function performStopAndClean(shutdownSimulator: boolean) {
   }
 }
 
+async function doRotate(direction: 'left' | 'right') {
+  try {
+    const res = await app.callServerTool({ name: 'ios_app_touch', arguments: { kind: 'rotate', direction } });
+    if (res.isError) {
+      const txt = res.content?.find((c) => c.type === 'text') as { text?: string } | undefined;
+      showToast(txt?.text || '旋转失败（标准模拟器需在系统设置授予辅助功能权限）', 'error', 5000);
+    } else {
+      showToast(direction === 'left' ? '已向左旋转 90°' : '已向右旋转 90°', 'success', 2000);
+      await refreshStatus();
+    }
+  } catch (err) {
+    showToast(`旋转失败: ${String(err)}`, 'error');
+  }
+}
+
 // ---------------------------------------------------------------------------
-// Direct Touch & Pick Element on Phone Screen
+// Direct Touch & Point-to-AI Element Selection
 // ---------------------------------------------------------------------------
 let pointerDownPos: { x: number; y: number; ts: number } | null = null;
 
@@ -566,6 +595,7 @@ function toLogicalCoords(ev: PointerEvent): { x: number; y: number } {
 }
 
 elScreenBox.addEventListener('pointerdown', (ev) => {
+  if ((ev.target as HTMLElement)?.closest('#btn-pick-cancel')) return;
   if (!elIdleOverlay.classList.contains('hidden')) return;
   elScreenBox.setPointerCapture(ev.pointerId);
   const pt = toLogicalCoords(ev);
@@ -580,11 +610,8 @@ elScreenBox.addEventListener('pointerup', async (ev) => {
   const dist = Math.hypot(end.x - start.x, end.y - start.y);
 
   if (pickMode) {
-    pickMode = false;
-    elBtnPick.classList.remove('active');
-    elScreenBox.classList.remove('pick-mode');
-    elPickBanner.classList.add('hidden');
-    showToast('正在识别元素并附带到对话…', 'info', 2500);
+    setPickMode(false);
+    showToast('正在识别点击位置的组件并附带到对话框…', 'info', 2500);
     try {
       const res = await app.callServerTool({
         name: 'ios_app_pick_element',
@@ -603,7 +630,7 @@ elScreenBox.addEventListener('pointerup', async (ev) => {
       if (sc) {
         const label = sc.node?.label || sc.node?.identifier || sc.ocrHit?.text || `(${sc.x}, ${sc.y})`;
         const summary = [
-          `[iOS Simulator Picked Element]`,
+          `[iOS Simulator Selected Element]`,
           `Device: ${sc.device.name} (${sc.device.runtime}, ${sc.device.logicalWidth}x${sc.device.logicalHeight}pt)`,
           `Tap Point: (${sc.x}, ${sc.y})`,
           sc.node
@@ -621,7 +648,7 @@ elScreenBox.addEventListener('pointerup', async (ev) => {
               {
                 type: 'text',
                 text: summary,
-                _meta: { 'com.google.antigravity/ui': { label: `iOS 元素: ${label}` } },
+                _meta: { 'com.google.antigravity/ui': { label: `iOS 组件: ${label}` } },
               },
               {
                 type: 'resource_link',
@@ -632,13 +659,13 @@ elScreenBox.addEventListener('pointerup', async (ev) => {
               },
             ],
           });
-          showToast(`已将元素「${label}」与当前截屏附带到下一条对话`, 'success');
+          showToast(`已将组件「${label}」和当前截屏挂到下一条对话，直接输入问题即可`, 'success', 4500);
         } else {
-          showToast(`已识别元素「${label}」(${sc.x}, ${sc.y})`, 'success');
+          showToast(`已识别组件「${label}」(${sc.x}, ${sc.y})`, 'success');
         }
       }
     } catch (err) {
-      showToast(`拾取失败: ${String(err)}`, 'error');
+      showToast(`识别组件失败: ${String(err)}`, 'error');
     }
     return;
   }
@@ -659,41 +686,39 @@ elScreenBox.addEventListener('pointerup', async (ev) => {
 });
 
 // ---------------------------------------------------------------------------
-// View Controls (Fit / S / M / L / Zoom / Frame Style)
+// Drawer Tabs
 // ---------------------------------------------------------------------------
-elSizeFit.addEventListener('click', () => {
-  sizeMode = 'fit';
-  applyViewportSizing();
-});
-elSizeS.addEventListener('click', () => {
-  sizeMode = 's';
-  applyViewportSizing();
-});
-elSizeM.addEventListener('click', () => {
-  sizeMode = 'm';
-  applyViewportSizing();
-});
-elSizeL.addEventListener('click', () => {
-  sizeMode = 'l';
-  applyViewportSizing();
-});
-elBtnZoomOut.addEventListener('click', () => {
-  sizeMode = 'zoom';
-  zoomPct = Math.max(50, zoomPct - 10);
-  applyViewportSizing();
-});
-elBtnZoomIn.addEventListener('click', () => {
-  sizeMode = 'zoom';
-  zoomPct = Math.min(125, zoomPct + 10);
-  applyViewportSizing();
-});
+const DRAWER_PAIRS: Array<[HTMLButtonElement, HTMLElement]> = [
+  [elTabInput, elDrawerInput],
+  [elTabEnv, elDrawerEnv],
+  [elTabLogs, elDrawerLogs],
+  [elTabView, elDrawerView],
+];
 
-elFrameShell.addEventListener('click', () => applyFrameStyle('shell'));
-elFrameBezel.addEventListener('click', () => applyFrameStyle('bezel'));
-elFrameNone.addEventListener('click', () => applyFrameStyle('none'));
+function toggleTab(tabBtn: HTMLButtonElement, drawerEl: HTMLElement) {
+  const willOpen = drawerEl.classList.contains('hidden');
+  for (const [btn, drw] of DRAWER_PAIRS) {
+    drw.classList.add('hidden');
+    btn.classList.remove('active');
+    btn.setAttribute('aria-selected', 'false');
+  }
+  if (willOpen) {
+    drawerEl.classList.remove('hidden');
+    tabBtn.classList.add('active');
+    tabBtn.setAttribute('aria-selected', 'true');
+  }
+}
+
+elTabInput.addEventListener('click', () => {
+  toggleTab(elTabInput, elDrawerInput);
+  if (!elDrawerInput.classList.contains('hidden')) elInputText.focus();
+});
+elTabEnv.addEventListener('click', () => toggleTab(elTabEnv, elDrawerEnv));
+elTabLogs.addEventListener('click', () => toggleTab(elTabLogs, elDrawerLogs));
+elTabView.addEventListener('click', () => toggleTab(elTabView, elDrawerView));
 
 // ---------------------------------------------------------------------------
-// Button Wiring
+// Header & Stage Controls
 // ---------------------------------------------------------------------------
 elBtnStopClean.addEventListener('click', () => void performStopAndClean(false));
 elOptStopCleanOnly.addEventListener('click', () => void performStopAndClean(false));
@@ -752,43 +777,13 @@ elDeviceSelect.addEventListener('change', async () => {
   }
 });
 
-elBtnHome.addEventListener('click', () => {
-  void app.callServerTool({ name: 'ios_app_touch', arguments: { kind: 'button', button: 'home' } });
-});
-
-elBtnLock.addEventListener('click', () => {
-  void app.callServerTool({ name: 'ios_app_touch', arguments: { kind: 'button', button: 'lock' } });
-});
-
-elBtnRotate.addEventListener('click', async () => {
-  try {
-    const res = await app.callServerTool({ name: 'ios_app_touch', arguments: { kind: 'rotate', direction: 'right' } });
-    if (res.isError) {
-      const txt = res.content?.find((c) => c.type === 'text') as { text?: string } | undefined;
-      showToast(txt?.text || '旋转失败（可能需要授予辅助功能权限）', 'error', 5000);
-    } else {
-      showToast('已旋转设备方向', 'success', 2000);
-      await refreshStatus();
-    }
-  } catch (err) {
-    showToast(`旋转失败: ${String(err)}`, 'error');
-  }
-});
-
-elBtnShake.addEventListener('click', async () => {
-  try {
-    await app.callServerTool({ name: 'ios_app_touch', arguments: { kind: 'shake' } });
-    showToast('已触发摇一摇手势', 'success', 2000);
-  } catch (err) {
-    showToast(`摇一摇失败: ${String(err)}`, 'error');
-  }
-});
-
-elBtnPick.addEventListener('click', () => {
-  pickMode = !pickMode;
-  elBtnPick.classList.toggle('active', pickMode);
-  elScreenBox.classList.toggle('pick-mode', pickMode);
-  elPickBanner.classList.toggle('hidden', !pickMode);
+// ---------------------------------------------------------------------------
+// AI Collab & Hardware Buttons
+// ---------------------------------------------------------------------------
+elBtnPick.addEventListener('click', () => setPickMode(!pickMode));
+elBtnPickCancel.addEventListener('click', (e) => {
+  e.stopPropagation();
+  setPickMode(false);
 });
 
 elBtnAttachShot.addEventListener('click', async () => {
@@ -820,7 +815,7 @@ elBtnAttachShot.addEventListener('click', async () => {
           },
         ],
       });
-      showToast('已将当前截屏挂到下一条对话的上下文胶囊，直接输入问题发送即可', 'success', 4500);
+      showToast('已将当前截屏挂到下一条对话的上下文附件，直接打字提问即可', 'success', 4500);
     } else {
       showToast(`已保存截屏到缓存: ${sc?.filePath ?? ''}`, 'success');
     }
@@ -830,49 +825,27 @@ elBtnAttachShot.addEventListener('click', async () => {
   }
 });
 
-elBtnThemeToggle.addEventListener('click', async () => {
-  const mode = darkModeNext;
-  darkModeNext = mode === 'dark' ? 'light' : 'dark';
+elBtnHome.addEventListener('click', () => {
+  void app.callServerTool({ name: 'ios_app_touch', arguments: { kind: 'button', button: 'home' } });
+});
+elBtnLock.addEventListener('click', () => {
+  void app.callServerTool({ name: 'ios_app_touch', arguments: { kind: 'button', button: 'lock' } });
+});
+elBtnRotate.addEventListener('click', () => void doRotate('right'));
+elBtnRotateLeft.addEventListener('click', () => void doRotate('left'));
+elBtnRotateRight.addEventListener('click', () => void doRotate('right'));
+elBtnShake.addEventListener('click', async () => {
   try {
-    await app.callServerTool({ name: 'ios_env', arguments: { appearance: mode } });
-    showToast(`已切换模拟器为${mode === 'dark' ? '深色模式' : '浅色模式'}`, 'success', 2000);
+    await app.callServerTool({ name: 'ios_app_touch', arguments: { kind: 'shake' } });
+    showToast('已触发摇一摇手势', 'success', 2000);
   } catch (err) {
-    showToast(`切换外观失败: ${String(err)}`, 'error');
+    showToast(`摇一摇失败: ${String(err)}`, 'error');
   }
 });
 
-elBtnStatusbar.addEventListener('click', async () => {
-  const mode = statusBarCleanNext ? 'clean' : 'clear';
-  statusBarCleanNext = !statusBarCleanNext;
-  try {
-    await app.callServerTool({ name: 'ios_env', arguments: { statusBar: mode } });
-    showToast(mode === 'clean' ? '已设为 9:41 满电状态栏' : '已恢复默认状态栏', 'success', 2000);
-  } catch (err) {
-    showToast(`状态栏设置失败: ${String(err)}`, 'error');
-  }
-});
-
-function toggleDrawer(target: HTMLElement, btn: HTMLButtonElement) {
-  const willOpen = target.classList.contains('hidden');
-  [elDrawerType, elDrawerClip, elDrawerDebug, elDrawerLogs].forEach((d) => d.classList.add('hidden'));
-  [elBtnToggleType, elBtnToggleClip, elBtnToggleDebug, elBtnToggleLogs].forEach((b) => b.classList.remove('active'));
-  if (willOpen) {
-    target.classList.remove('hidden');
-    btn.classList.add('active');
-  }
-}
-
-elBtnToggleType.addEventListener('click', () => {
-  toggleDrawer(elDrawerType, elBtnToggleType);
-  if (!elDrawerType.classList.contains('hidden')) elInputText.focus();
-});
-elBtnToggleClip.addEventListener('click', () => {
-  toggleDrawer(elDrawerClip, elBtnToggleClip);
-  if (!elDrawerClip.classList.contains('hidden')) elInputClip.focus();
-});
-elBtnToggleDebug.addEventListener('click', () => toggleDrawer(elDrawerDebug, elBtnToggleDebug));
-elBtnToggleLogs.addEventListener('click', () => toggleDrawer(elDrawerLogs, elBtnToggleLogs));
-
+// ---------------------------------------------------------------------------
+// Drawer 1: Input & Clipboard
+// ---------------------------------------------------------------------------
 async function sendTextInput() {
   const text = elInputText.value;
   if (!text) return;
@@ -894,24 +867,98 @@ elBtnKeyDel.addEventListener('click', () => {
   void app.callServerTool({ name: 'ios_app_touch', arguments: { kind: 'button', button: 'delete' } });
 });
 
+elBtnClipPushMac.addEventListener('click', async () => {
+  try {
+    const res = await app.callServerTool({ name: 'ios_app_touch', arguments: { kind: 'clipboard_push_mac' } });
+    const sc = res.structuredContent as { text?: string; message?: string } | undefined;
+    if (typeof sc?.text === 'string') elInputClip.value = sc.text;
+    showToast(sc?.message || '已将 Mac 剪贴板写入模拟器', 'success', 2500);
+  } catch (err) {
+    showToast(`同步失败: ${String(err)}`, 'error');
+  }
+});
+elBtnClipPullMac.addEventListener('click', async () => {
+  try {
+    const res = await app.callServerTool({ name: 'ios_app_touch', arguments: { kind: 'clipboard_pull_mac' } });
+    const sc = res.structuredContent as { text?: string; message?: string } | undefined;
+    if (typeof sc?.text === 'string') elInputClip.value = sc.text;
+    showToast(sc?.message || '已将模拟器剪贴板复制到 Mac', 'success', 2500);
+  } catch (err) {
+    showToast(`读取失败: ${String(err)}`, 'error');
+  }
+});
 elBtnClipSet.addEventListener('click', async () => {
   const text = elInputClip.value;
   try {
-    await app.callServerTool({ name: 'ios_app_touch', arguments: { kind: 'clipboard_set', text } });
-    showToast(`已写入 ${text.length} 个字符到模拟器剪贴板`, 'success', 2500);
+    const res = await app.callServerTool({ name: 'ios_app_touch', arguments: { kind: 'clipboard_set', text } });
+    const sc = res.structuredContent as { message?: string } | undefined;
+    showToast(sc?.message || '已写入模拟器剪贴板', 'success', 2000);
   } catch (err) {
-    showToast(`写入剪贴板失败: ${String(err)}`, 'error');
+    showToast(`写入失败: ${String(err)}`, 'error');
   }
 });
-
 elBtnClipGet.addEventListener('click', async () => {
   try {
     const res = await app.callServerTool({ name: 'ios_app_touch', arguments: { kind: 'clipboard_get' } });
-    const sc = res.structuredContent as { text?: string } | undefined;
+    const sc = res.structuredContent as { text?: string; message?: string } | undefined;
     elInputClip.value = sc?.text ?? '';
-    showToast('已读取模拟器剪贴板内容', 'success', 2000);
+    showToast(sc?.message || '已读取模拟器剪贴板', 'success', 2000);
   } catch (err) {
-    showToast(`读取剪贴板失败: ${String(err)}`, 'error');
+    showToast(`读取失败: ${String(err)}`, 'error');
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Drawer 2: Appearance & Environment
+// ---------------------------------------------------------------------------
+elBtnAppearanceLight.addEventListener('click', async () => {
+  try {
+    await app.callServerTool({ name: 'ios_env', arguments: { appearance: 'light' } });
+    elBtnAppearanceLight.classList.add('active');
+    elBtnAppearanceDark.classList.remove('active');
+    showToast('已切换为浅色外观', 'success', 2000);
+  } catch (err) {
+    showToast(`切换失败: ${String(err)}`, 'error');
+  }
+});
+elBtnAppearanceDark.addEventListener('click', async () => {
+  try {
+    await app.callServerTool({ name: 'ios_env', arguments: { appearance: 'dark' } });
+    elBtnAppearanceDark.classList.add('active');
+    elBtnAppearanceLight.classList.remove('active');
+    showToast('已切换为深色外观', 'success', 2000);
+  } catch (err) {
+    showToast(`切换失败: ${String(err)}`, 'error');
+  }
+});
+
+elBtnSbClean.addEventListener('click', async () => {
+  try {
+    await app.callServerTool({ name: 'ios_env', arguments: { statusBar: 'clean' } });
+    elBtnSbClean.classList.add('active');
+    elBtnSbClear.classList.remove('active');
+    showToast('已开启 9:41 满电干净状态栏', 'success', 2000);
+  } catch (err) {
+    showToast(`设置失败: ${String(err)}`, 'error');
+  }
+});
+elBtnSbClear.addEventListener('click', async () => {
+  try {
+    await app.callServerTool({ name: 'ios_env', arguments: { statusBar: 'clear' } });
+    elBtnSbClear.classList.add('active');
+    elBtnSbClean.classList.remove('active');
+    showToast('已恢复默认状态栏', 'success', 2000);
+  } catch (err) {
+    showToast(`恢复失败: ${String(err)}`, 'error');
+  }
+});
+
+elBtnApplyFont.addEventListener('click', async () => {
+  try {
+    await app.callServerTool({ name: 'ios_env', arguments: { contentSize: elSelectFontSize.value } });
+    showToast('已应用新的系统字号', 'success', 2000);
+  } catch (err) {
+    showToast(`设置字号失败: ${String(err)}`, 'error');
   }
 });
 
@@ -920,26 +967,17 @@ elBtnOpenUrl.addEventListener('click', async () => {
   if (!url) return;
   try {
     await app.callServerTool({ name: 'ios_env', arguments: { openUrl: url } });
-    showToast(`已打开链接: ${url}`, 'success');
+    showToast(`已在模拟器中打开: ${url}`, 'success');
   } catch (err) {
     showToast(`打开失败: ${String(err)}`, 'error');
   }
 });
 
-elBtnApplyFont.addEventListener('click', async () => {
-  try {
-    await app.callServerTool({ name: 'ios_env', arguments: { contentSize: elSelectFontSize.value } });
-    showToast(`已设置字号: ${elSelectFontSize.value}`, 'success');
-  } catch (err) {
-    showToast(`设置字号失败: ${String(err)}`, 'error');
-  }
-});
-
 elBtnSendPush.addEventListener('click', async () => {
   const bundleId = elInputPushBundle.value.trim();
-  const body = elInputPushBody.value.trim() || 'Test notification from AGY iOS';
+  const body = elInputPushBody.value.trim() || '来自 AGY iOS 的测试推送';
   if (!bundleId) {
-    showToast('请先填写 Bundle ID', 'error');
+    showToast('请先填写目标 App 的 Bundle ID', 'error');
     return;
   }
   try {
@@ -949,6 +987,57 @@ elBtnSendPush.addEventListener('click', async () => {
     showToast(`推送失败: ${String(err)}`, 'error');
   }
 });
+
+// ---------------------------------------------------------------------------
+// Drawer 3: Logs
+// ---------------------------------------------------------------------------
+elBtnLogStream.addEventListener('click', () => {
+  const enable = !currentStatus?.logsStreaming;
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({ type: 'toggle_logs', enable, process: elInputLogProcess.value.trim() }));
+  } else {
+    showToast('实时日志需要保持本地连接，请先恢复画面连接', 'error');
+  }
+});
+elBtnLogClear.addEventListener('click', () => {
+  logBuffer = [];
+  renderLogs();
+});
+elInputLogFilter.addEventListener('input', () => renderLogs());
+
+// ---------------------------------------------------------------------------
+// Drawer 4: View Settings & USB WDA
+// ---------------------------------------------------------------------------
+elSizeFit.addEventListener('click', () => {
+  sizeMode = 'fit';
+  applyViewportSizing();
+});
+elSizeS.addEventListener('click', () => {
+  sizeMode = 's';
+  applyViewportSizing();
+});
+elSizeM.addEventListener('click', () => {
+  sizeMode = 'm';
+  applyViewportSizing();
+});
+elSizeL.addEventListener('click', () => {
+  sizeMode = 'l';
+  applyViewportSizing();
+});
+elBtnZoomOut.addEventListener('click', () => {
+  sizeMode = 'zoom';
+  zoomPct = Math.max(50, zoomPct - 10);
+  applyViewportSizing();
+});
+elBtnZoomIn.addEventListener('click', () => {
+  sizeMode = 'zoom';
+  zoomPct = Math.min(125, zoomPct + 10);
+  applyViewportSizing();
+});
+
+elFrameShell.addEventListener('click', () => applyFrameStyle('shell'));
+elFrameBezel.addEventListener('click', () => applyFrameStyle('bezel'));
+elFrameNone.addEventListener('click', () => applyFrameStyle('none'));
 
 elBtnWdaConnect.addEventListener('click', async () => {
   showToast('正在通过 iproxy 连接 USB 真机 WebDriverAgent…', 'info');
@@ -961,29 +1050,14 @@ elBtnWdaConnect.addEventListener('click', async () => {
     showToast(`WDA 连接失败: ${String(err)}`, 'error');
   }
 });
-
 elBtnWdaDisconnect.addEventListener('click', async () => {
   await app.callServerTool({ name: 'ios_wda', arguments: { action: 'disconnect' } }).catch(() => undefined);
   showToast('已断开 USB 真机隧道', 'info');
   await refreshStatus();
 });
 
-elBtnLogStream.addEventListener('click', () => {
-  const enable = !currentStatus?.logsStreaming;
-  if (ws && ws.readyState === WebSocket.OPEN) {
-    ws.send(JSON.stringify({ type: 'toggle_logs', enable, process: elInputLogProcess.value.trim() }));
-  } else {
-    showToast('实时日志需要本地 WebSocket 连接，请先恢复连接', 'error');
-  }
-});
-elBtnLogClear.addEventListener('click', () => {
-  logBuffer = [];
-  renderLogs();
-});
-elInputLogFilter.addEventListener('input', () => renderLogs());
-
 // ---------------------------------------------------------------------------
-// MCP App SDK Lifecycle (register handlers BEFORE connect!)
+// MCP App SDK Lifecycle
 // ---------------------------------------------------------------------------
 app.ontoolresult = (result) => {
   const sc = result.structuredContent as {
@@ -1019,7 +1093,7 @@ async function bootstrap() {
       }
     }, 8000);
   } catch (err) {
-    showToast(`MCP App 初始化失败: ${String(err)}`, 'error');
+    showToast(`侧边栏初始化失败: ${String(err)}`, 'error');
   }
 }
 

@@ -376,8 +376,11 @@ export async function axeTypeText(udid: string, text: string): Promise<void> {
     return;
   }
 
-  // Copy Unicode text via `axe clipboard` and paste with Cmd+V
-  await runExec('axe', ['clipboard', text, '--udid', udid], { timeoutMs: 10_000 });
+  // Copy Unicode text via `xcrun simctl pbcopy` and paste with Cmd+V
+  await runExec('sh', ['-c', 'printf "%s" "$AGY_CLIP" | xcrun simctl pbcopy "$AGY_UDID"'], {
+    env: { AGY_CLIP: text, AGY_UDID: udid },
+    timeoutMs: 10_000,
+  });
   // HID keycode 25 = 'v', modifier 227 = Left Command (GUI)
   await runExec('axe', ['key-combo', '--modifiers', '227', '--key', '25', '--udid', udid], {
     allowFailure: true,

@@ -38,12 +38,14 @@ import {
   listPhysicalDevices,
   listSimulators,
   querySimulatorLogs,
+  readHostMacClipboard,
   readSimulatorClipboard,
   rotateSimulatorViaApp,
   shakeSimulator,
   shutdownSimulator,
   terminateApp,
   uninstallApp,
+  writeHostMacClipboard,
   writeSimulatorClipboard,
   type AppStorageReport,
   type EnvOptions,
@@ -604,16 +606,32 @@ export class IosController {
     return `Triggered shake on ${dev.name}`;
   }
 
-  async syncClipboard(action: 'get' | 'set', text?: string, udid?: string): Promise<string> {
+  async syncClipboard(
+    action: 'get' | 'set' | 'push_mac' | 'pull_to_mac',
+    text?: string,
+    udid?: string,
+  ): Promise<{ text: string; message: string }> {
     const dev = await this.requireDevice(udid);
     if (dev.kind !== 'simulator') {
-      throw new Error('Clipboard sync via simctl is supported on iOS Simulators.');
+      throw new Error('剪贴板同步目前仅支持 iOS 模拟器。');
     }
     if (action === 'set') {
-      await writeSimulatorClipboard(dev.udid, text ?? '');
-      return `Copied ${text?.length ?? 0} chars to simulator clipboard`;
+      const value = text ?? '';
+      await writeSimulatorClipboard(dev.udid, value);
+      return { text: value, message: `已写入 ${value.length} 个字符到模拟器剪贴板` };
     }
-    return readSimulatorClipboard(dev.udid);
+    if (action === 'push_mac') {
+      const macText = await readHostMacClipboard();
+      await writeSimulatorClipboard(dev.udid, macText);
+      return { text: macText, message: `已将 Mac 剪贴板（${macText.length} 字符）同步到模拟器` };
+    }
+    if (action === 'pull_to_mac') {
+      const simText = await readSimulatorClipboard(dev.udid);
+      await writeHostMacClipboard(simText);
+      return { text: simText, message: `已将模拟器剪贴板（${simText.length} 字符）复制到 Mac` };
+    }
+    const simText = await readSimulatorClipboard(dev.udid);
+    return { text: simText, message: `已读取模拟器剪贴板（${simText.length} 字符）` };
   }
 
   async setEnv(opts: EnvOptions & { udid?: string }): Promise<{ udid: string; applied: string[] }> {

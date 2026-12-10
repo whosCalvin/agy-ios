@@ -744,7 +744,18 @@ async function main() {
       title: 'Direct Side-Pane Touch',
       description: 'Internal app-only touch/swipe/button/rotate/shake/clipboard dispatcher.',
       inputSchema: {
-        kind: z.enum(['tap', 'swipe', 'button', 'type', 'rotate', 'shake', 'clipboard_get', 'clipboard_set']),
+        kind: z.enum([
+          'tap',
+          'swipe',
+          'button',
+          'type',
+          'rotate',
+          'shake',
+          'clipboard_get',
+          'clipboard_set',
+          'clipboard_push_mac',
+          'clipboard_pull_mac',
+        ]),
         x: z.number().optional(),
         y: z.number().optional(),
         x2: z.number().optional(),
@@ -786,11 +797,17 @@ async function main() {
           const msg = await controller.shake();
           return asText(msg, { ok: true, message: msg });
         } else if (args.kind === 'clipboard_get') {
-          const text = await controller.syncClipboard('get');
-          return asText(text, { ok: true, text });
+          const res = await controller.syncClipboard('get');
+          return asText(res.message, { ok: true, ...res });
         } else if (args.kind === 'clipboard_set') {
-          const msg = await controller.syncClipboard('set', args.text ?? '');
-          return asText(msg, { ok: true, message: msg });
+          const res = await controller.syncClipboard('set', args.text ?? '');
+          return asText(res.message, { ok: true, ...res });
+        } else if (args.kind === 'clipboard_push_mac') {
+          const res = await controller.syncClipboard('push_mac');
+          return asText(res.message, { ok: true, ...res });
+        } else if (args.kind === 'clipboard_pull_mac') {
+          const res = await controller.syncClipboard('pull_to_mac');
+          return asText(res.message, { ok: true, ...res });
         }
         return asText('ok', { ok: true });
       } catch (err) {

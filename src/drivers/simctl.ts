@@ -471,15 +471,21 @@ export async function readSimulatorClipboard(udid: string): Promise<string> {
 }
 
 export async function writeSimulatorClipboard(udid: string, text: string): Promise<void> {
-  // Use `axe clipboard` when available or python/sh pipe to simctl pbcopy
-  const axeRes = await runExec('axe', ['clipboard', text, '--udid', udid], {
-    allowFailure: true,
-    timeoutMs: 6_000,
-  });
-  if (axeRes.exitCode === 0) return;
   await runExec('sh', ['-c', 'printf "%s" "$AGY_CLIP" | xcrun simctl pbcopy "$AGY_UDID"'], {
     env: { AGY_CLIP: text, AGY_UDID: udid },
     timeoutMs: 6_000,
+  });
+}
+
+export async function readHostMacClipboard(): Promise<string> {
+  const { stdout } = await runExec('pbpaste', [], { timeoutMs: 5_000 });
+  return stdout;
+}
+
+export async function writeHostMacClipboard(text: string): Promise<void> {
+  await runExec('sh', ['-c', 'printf "%s" "$AGY_CLIP" | pbcopy'], {
+    env: { AGY_CLIP: text },
+    timeoutMs: 5_000,
   });
 }
 
