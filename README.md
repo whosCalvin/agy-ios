@@ -54,6 +54,16 @@
 
 ## 快速安装
 
+### 方式一：一句提示词让 Antigravity 自动安装（推荐）
+
+直接把下面这段话复制到 Antigravity 对话框发给 Agent，它会自动完成克隆、检查依赖、编译构建并热加载插件：
+
+```text
+请帮我安装 Antigravity 插件 https://github.com/whosCalvin/agy-ios ：克隆到本地后检查是否已安装 axe（如未安装通过 `brew install cameroncooke/axe/axe` 安装），执行 `npm install && bash scripts/install-plugin.sh` 完成构建并链接到 `~/.gemini/config/plugins/agy-ios`，最后刷新 MCP 服务并告诉我怎么打开右侧边栏。
+```
+
+### 方式二：手动命令行安装
+
 ```bash
 git clone https://github.com/whosCalvin/agy-ios.git
 cd agy-ios
