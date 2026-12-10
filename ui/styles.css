@@ -537,8 +537,8 @@ html, body {
 }
 
 .tab-row {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 4px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
 }
 
 .ai-btn {
@@ -590,14 +590,14 @@ html, body {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 3px;
+  gap: 4px;
   height: 27px;
-  padding: 0 4px;
+  padding: 0 6px;
   border-radius: 6px;
   border: 1px solid transparent;
   background: transparent;
   color: var(--text-secondary);
-  font-size: 10.5px;
+  font-size: 11px;
   cursor: pointer;
   white-space: nowrap;
 }
@@ -833,9 +833,6 @@ html, body {
 
 /* Responsive wrap on very narrow side panes (< 345px) */
 @media (max-width: 345px) {
-  .tab-row {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
   .hw-row {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }

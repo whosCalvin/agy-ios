@@ -133,71 +133,24 @@
           </button>
         </div>
 
-        <!-- Tier 3: Structured Feature Drawer Tabs -->
+        <!-- Tier 3: 3 Clean, Non-Overlapping Feature Drawer Tabs -->
         <div class="deck-row tab-row" role="tablist" aria-label="工具抽屉">
-          <button id="tab-input" class="tab-btn" role="tab" aria-selected="false" title="文字输入与剪贴板双向同步">
-            <svg class="ic" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="6" y1="9" x2="6.01" y2="9"/><line x1="10" y1="9" x2="10.01" y2="9"/><line x1="14" y1="9" x2="14.01" y2="9"/><line x1="18" y1="9" x2="18.01" y2="9"/><line x1="7" y1="15" x2="17" y2="15"/></svg>
-            <span>输入剪贴</span>
-          </button>
           <button id="tab-env" class="tab-btn" role="tab" aria-selected="false" title="外观模式、9:41 状态栏、字号、Deep Link 与模拟推送">
             <svg class="ic" viewBox="0 0 24 24"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="2" y1="14" x2="6" y2="14"/><line x1="10" y1="8" x2="14" y2="8"/><line x1="18" y1="16" x2="22" y2="16"/></svg>
-            <span>外观环境</span>
+            <span>外观与环境</span>
           </button>
           <button id="tab-logs" class="tab-btn" role="tab" aria-selected="false" title="实时监听 iOS 系统日志">
             <svg class="ic" viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
             <span>系统日志</span>
           </button>
-          <button id="tab-view" class="tab-btn" role="tab" aria-selected="false" title="画面缩放、机身外观、方向旋转与 USB 真机">
+          <button id="tab-view" class="tab-btn" role="tab" aria-selected="false" title="画面缩放、机身外观、剪贴板自动同步与 USB 真机">
             <svg class="ic" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><line x1="9" y1="3" x2="9" y2="21"/></svg>
-            <span>视图真机</span>
+            <span>视图与设置</span>
           </button>
         </div>
       </section>
 
-      <!-- Drawer 1: Input & Clipboard -->
-      <section id="drawer-input" class="drawer hidden">
-        <div class="drawer-grid">
-          <div class="hint-banner">
-            点击手机画面上的输入框后，可直接用 Mac 键盘打中英文或按 ⌘V / ⌘C，无需打开此面板。
-          </div>
-
-          <div class="setting-row">
-            <div class="setting-meta">
-              <span class="setting-title">剪贴板自动双向同步</span>
-              <span class="setting-desc">Mac 与模拟器自动互通，关闭面板或清缓存时自动停止</span>
-            </div>
-            <div class="seg-group">
-              <button id="btn-autosync-on" class="seg-btn active">开启</button>
-              <button id="btn-autosync-off" class="seg-btn">关闭</button>
-            </div>
-          </div>
-
-          <div class="drawer-block">
-            <label class="field-label">手动发送文本到当前输入框（支持中英文，不覆盖原剪贴板）</label>
-            <div class="drawer-row">
-              <input id="input-text" class="text-input" type="text" placeholder="输入内容后按回车发送…" />
-              <button id="btn-send-text" class="primary-btn small">发送</button>
-              <button id="btn-key-enter" class="secondary-btn small">回车</button>
-              <button id="btn-key-del" class="secondary-btn small">退格</button>
-            </div>
-          </div>
-
-          <div class="drawer-block">
-            <label class="field-label">手动剪贴板同步</label>
-            <div class="drawer-row">
-              <button id="btn-clip-push-mac" class="secondary-btn small flex-1">Mac 剪贴板 → 模拟器</button>
-              <button id="btn-clip-pull-mac" class="secondary-btn small flex-1">模拟器 → Mac 剪贴板</button>
-            </div>
-            <div class="drawer-row">
-              <input id="input-clip" class="text-input" type="text" placeholder="自定义写入模拟器剪贴板，或点右侧读取查看…" />
-              <button id="btn-clip-set" class="secondary-btn small">写入</button>
-              <button id="btn-clip-get" class="secondary-btn small">读取</button>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- Drawer 2: Appearance & Environment (Self-Explanatory Labeled Rows) -->
+      <!-- Drawer 1: Appearance & Environment (Self-Explanatory Labeled Rows) -->
       <section id="drawer-env" class="drawer hidden">
         <div class="drawer-grid">
           <div class="setting-row">
@@ -267,9 +220,20 @@
         <pre id="log-output" class="log-output">点击“开始监听”查看实时 iOS 系统日志…</pre>
       </section>
 
-      <!-- Drawer 4: View Settings & USB Physical Device -->
+      <!-- Drawer 3: View, Auto-Clipboard & USB Physical Device -->
       <section id="drawer-view" class="drawer hidden">
         <div class="drawer-grid">
+          <div class="setting-row">
+            <div class="setting-meta">
+              <span class="setting-title">剪贴板自动同步</span>
+              <span class="setting-desc">Mac 与模拟器自动互通，画面上可直接中英文输入与 ⌘V / ⌘C</span>
+            </div>
+            <div class="seg-group">
+              <button id="btn-autosync-on" class="seg-btn active">开启</button>
+              <button id="btn-autosync-off" class="seg-btn">关闭</button>
+            </div>
+          </div>
+
           <div class="setting-row">
             <div class="setting-meta">
               <span class="setting-title">画面尺寸</span>

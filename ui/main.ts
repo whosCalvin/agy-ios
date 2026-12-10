@@ -103,28 +103,17 @@ const elBtnRotate = $<HTMLButtonElement>('btn-rotate');
 const elBtnShake = $<HTMLButtonElement>('btn-shake');
 
 // Tier 3 Tabs & Drawers
-const elTabInput = $<HTMLButtonElement>('tab-input');
 const elTabEnv = $<HTMLButtonElement>('tab-env');
 const elTabLogs = $<HTMLButtonElement>('tab-logs');
 const elTabView = $<HTMLButtonElement>('tab-view');
 
-const elDrawerInput = $<HTMLElement>('drawer-input');
 const elDrawerEnv = $<HTMLElement>('drawer-env');
 const elDrawerLogs = $<HTMLElement>('drawer-logs');
 const elDrawerView = $<HTMLElement>('drawer-view');
 
-// Drawer 1: Input & Clipboard
+// Auto-sync clipboard controls (inside View & Settings drawer)
 const elBtnAutosyncOn = $<HTMLButtonElement>('btn-autosync-on');
 const elBtnAutosyncOff = $<HTMLButtonElement>('btn-autosync-off');
-const elInputText = $<HTMLInputElement>('input-text');
-const elBtnSendText = $<HTMLButtonElement>('btn-send-text');
-const elBtnKeyEnter = $<HTMLButtonElement>('btn-key-enter');
-const elBtnKeyDel = $<HTMLButtonElement>('btn-key-del');
-const elBtnClipPushMac = $<HTMLButtonElement>('btn-clip-push-mac');
-const elBtnClipPullMac = $<HTMLButtonElement>('btn-clip-pull-mac');
-const elInputClip = $<HTMLInputElement>('input-clip');
-const elBtnClipSet = $<HTMLButtonElement>('btn-clip-set');
-const elBtnClipGet = $<HTMLButtonElement>('btn-clip-get');
 
 // Drawer 2: Appearance & Environment
 const elBtnAppearanceLight = $<HTMLButtonElement>('btn-appearance-light');
@@ -698,7 +687,6 @@ elScreenBox.addEventListener('pointerup', async (ev) => {
 // Drawer Tabs
 // ---------------------------------------------------------------------------
 const DRAWER_PAIRS: Array<[HTMLButtonElement, HTMLElement]> = [
-  [elTabInput, elDrawerInput],
   [elTabEnv, elDrawerEnv],
   [elTabLogs, elDrawerLogs],
   [elTabView, elDrawerView],
@@ -718,10 +706,6 @@ function toggleTab(tabBtn: HTMLButtonElement, drawerEl: HTMLElement) {
   }
 }
 
-elTabInput.addEventListener('click', () => {
-  toggleTab(elTabInput, elDrawerInput);
-  if (!elDrawerInput.classList.contains('hidden')) elInputText.focus();
-});
 elTabEnv.addEventListener('click', () => toggleTab(elTabEnv, elDrawerEnv));
 elTabLogs.addEventListener('click', () => toggleTab(elTabLogs, elDrawerLogs));
 elTabView.addEventListener('click', () => toggleTab(elTabView, elDrawerView));
@@ -978,7 +962,7 @@ elImeProxy.addEventListener('keydown', (ev) => {
 });
 
 // ---------------------------------------------------------------------------
-// Drawer 1: Input & Clipboard
+// Auto-Sync Clipboard Toggle
 // ---------------------------------------------------------------------------
 elBtnAutosyncOn.addEventListener('click', async () => {
   try {
@@ -998,67 +982,6 @@ elBtnAutosyncOff.addEventListener('click', async () => {
     showToast('已关闭剪贴板自动同步', 'info', 2000);
   } catch (err) {
     showToast(`关闭失败: ${String(err)}`, 'error');
-  }
-});
-async function sendTextInput() {
-  const text = elInputText.value;
-  if (!text) return;
-  elInputText.value = '';
-  try {
-    await app.callServerTool({ name: 'ios_app_touch', arguments: { kind: 'type', text } });
-  } catch (err) {
-    showToast(`输入失败: ${String(err)}`, 'error');
-  }
-}
-elBtnSendText.addEventListener('click', () => void sendTextInput());
-elInputText.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter') void sendTextInput();
-});
-elBtnKeyEnter.addEventListener('click', () => {
-  void app.callServerTool({ name: 'ios_app_touch', arguments: { kind: 'button', button: 'enter' } });
-});
-elBtnKeyDel.addEventListener('click', () => {
-  void app.callServerTool({ name: 'ios_app_touch', arguments: { kind: 'button', button: 'delete' } });
-});
-
-elBtnClipPushMac.addEventListener('click', async () => {
-  try {
-    const res = await app.callServerTool({ name: 'ios_app_touch', arguments: { kind: 'clipboard_push_mac' } });
-    const sc = res.structuredContent as { text?: string; message?: string } | undefined;
-    if (typeof sc?.text === 'string') elInputClip.value = sc.text;
-    showToast(sc?.message || '已将 Mac 剪贴板写入模拟器', 'success', 2500);
-  } catch (err) {
-    showToast(`同步失败: ${String(err)}`, 'error');
-  }
-});
-elBtnClipPullMac.addEventListener('click', async () => {
-  try {
-    const res = await app.callServerTool({ name: 'ios_app_touch', arguments: { kind: 'clipboard_pull_mac' } });
-    const sc = res.structuredContent as { text?: string; message?: string } | undefined;
-    if (typeof sc?.text === 'string') elInputClip.value = sc.text;
-    showToast(sc?.message || '已将模拟器剪贴板复制到 Mac', 'success', 2500);
-  } catch (err) {
-    showToast(`读取失败: ${String(err)}`, 'error');
-  }
-});
-elBtnClipSet.addEventListener('click', async () => {
-  const text = elInputClip.value;
-  try {
-    const res = await app.callServerTool({ name: 'ios_app_touch', arguments: { kind: 'clipboard_set', text } });
-    const sc = res.structuredContent as { message?: string } | undefined;
-    showToast(sc?.message || '已写入模拟器剪贴板', 'success', 2000);
-  } catch (err) {
-    showToast(`写入失败: ${String(err)}`, 'error');
-  }
-});
-elBtnClipGet.addEventListener('click', async () => {
-  try {
-    const res = await app.callServerTool({ name: 'ios_app_touch', arguments: { kind: 'clipboard_get' } });
-    const sc = res.structuredContent as { text?: string; message?: string } | undefined;
-    elInputClip.value = sc?.text ?? '';
-    showToast(sc?.message || '已读取模拟器剪贴板', 'success', 2000);
-  } catch (err) {
-    showToast(`读取失败: ${String(err)}`, 'error');
   }
 });
 
