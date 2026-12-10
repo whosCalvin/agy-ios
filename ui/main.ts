@@ -98,6 +98,11 @@ const elBtnResume = $<HTMLButtonElement>('btn-resume');
 const elBtnBootSim = $<HTMLButtonElement>('btn-boot-sim');
 
 // Tier 1 & Tier 2
+const elStagedWrap = $<HTMLDivElement>('staged-wrap');
+const elStagedPopover = $<HTMLDivElement>('staged-popover');
+const elStagedPopoverTitle = $<HTMLSpanElement>('staged-popover-title');
+const elStagedList = $<HTMLUListElement>('staged-list');
+const elBtnPopoverClear = $<HTMLButtonElement>('btn-popover-clear');
 const elStagedBar = $<HTMLDivElement>('staged-bar');
 const elStagedCount = $<HTMLSpanElement>('staged-count');
 const elBtnClearStaged = $<HTMLButtonElement>('btn-clear-staged');
@@ -198,36 +203,211 @@ type StagedContextBlock = {
   description?: string;
   mimeType: string;
 };
-let stagedContextBlocks: StagedContextBlock[] = [];
-const MAX_STAGED_ITEMS = 12;
 
-function renderStagedBar() {
-  if (stagedContextBlocks.length === 0) {
-    elStagedBar.classList.add('hidden');
-    return;
-  }
-  elStagedBar.classList.remove('hidden');
-  const latest = stagedContextBlocks[stagedContextBlocks.length - 1]?.title ?? '';
-  elStagedCount.textContent =
-    stagedContextBlocks.length === 1
-      ? `已附带 1 项：${latest}`
-      : `已附带 ${stagedContextBlocks.length} 项（最新：${latest}）`;
+interface StagedItem {
+  id: string;
+  kind: 'screenshot' | 'component';
+  displayTitle: string;
+  fullLabel?: string;
+  metaText: string;
+  thumbDataUrl?: string;
+  block: StagedContextBlock;
 }
 
-async function appendStagedContextBlock(block: StagedContextBlock): Promise<boolean> {
+const ICON_CAMERA_SM =
+  '<svg class="ic" viewBox="0 0 24 24"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>';
+const ICON_PICK_SM =
+  '<svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><line x1="12" y1="2" x2="12" y2="6"/><line x1="12" y1="18" x2="12" y2="22"/><line x1="2" y1="12" x2="6" y2="12"/><line x1="18" y1="12" x2="22" y2="12"/></svg>';
+const ICON_CLOSE_XS =
+  '<svg class="ic-xs" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>';
+
+let stagedItems: StagedItem[] = [];
+const MAX_STAGED_ITEMS = 12;
+let stagedPopoverPinned = false;
+let stagedHoverCloseTimer: number | null = null;
+let stagedSeq = 0;
+
+function truncateText(text: string, maxLen: number): string {
+  const clean = text.replace(/\s+/g, ' ').trim();
+  if (clean.length <= maxLen) return clean;
+  return `${clean.slice(0, maxLen)}…`;
+}
+
+function captureLiveThumbDataUrl(): string | undefined {
+  try {
+    if (receivedBinaryFrame && elLiveCanvas.width > 0 && elLiveCanvas.height > 0) {
+      const thumbW = 48;
+      const thumbH = Math.max(48, Math.min(104, Math.round((elLiveCanvas.height / elLiveCanvas.width) * thumbW)));
+      const off = document.createElement('canvas');
+      off.width = thumbW;
+      off.height = thumbH;
+      const ctx = off.getContext('2d');
+      if (ctx) {
+        ctx.drawImage(elLiveCanvas, 0, 0, thumbW, thumbH);
+        return off.toDataURL('image/jpeg', 0.62);
+      }
+    }
+  } catch {
+    // ignore canvas capture failure
+  }
+  return undefined;
+}
+
+function setStagedPopoverOpen(open: boolean) {
+  if (!open || stagedItems.length === 0) {
+    elStagedPopover.classList.add('hidden');
+    elStagedWrap.classList.remove('open');
+    return;
+  }
+  elStagedPopover.classList.remove('hidden');
+  elStagedWrap.classList.add('open');
+}
+
+function cancelStagedHoverClose() {
+  if (stagedHoverCloseTimer !== null) {
+    window.clearTimeout(stagedHoverCloseTimer);
+    stagedHoverCloseTimer = null;
+  }
+}
+
+function scheduleStagedHoverClose() {
+  cancelStagedHoverClose();
+  if (stagedPopoverPinned) return;
+  stagedHoverCloseTimer = window.setTimeout(() => {
+    stagedHoverCloseTimer = null;
+    if (!stagedPopoverPinned) setStagedPopoverOpen(false);
+  }, 150);
+}
+
+function renderStagedBar() {
+  if (stagedItems.length === 0) {
+    stagedPopoverPinned = false;
+    setStagedPopoverOpen(false);
+    elStagedWrap.classList.add('hidden');
+    elStagedList.innerHTML = '';
+    return;
+  }
+  elStagedWrap.classList.remove('hidden');
+  const latest = stagedItems[stagedItems.length - 1]?.displayTitle ?? '';
+  elStagedCount.textContent =
+    stagedItems.length === 1
+      ? `已附带 1 项：${latest}`
+      : `已附带 ${stagedItems.length} 项（最新：${latest}）`;
+  elStagedPopoverTitle.textContent = `已附带附件 (${stagedItems.length}/${MAX_STAGED_ITEMS})`;
+
+  elStagedList.innerHTML = '';
+  stagedItems.forEach((item, idx) => {
+    const li = document.createElement('li');
+    li.className = 'staged-item';
+
+    const thumb = document.createElement('div');
+    thumb.className = 'staged-thumb';
+    if (item.thumbDataUrl) {
+      const img = document.createElement('img');
+      img.src = item.thumbDataUrl;
+      img.alt = item.displayTitle;
+      thumb.appendChild(img);
+    } else {
+      thumb.innerHTML = item.kind === 'component' ? ICON_PICK_SM : ICON_CAMERA_SM;
+    }
+
+    const body = document.createElement('div');
+    body.className = 'staged-item-body';
+
+    const titleEl = document.createElement('div');
+    titleEl.className = 'staged-item-title';
+    titleEl.textContent = `${idx + 1}. ${item.displayTitle}`;
+    titleEl.title = item.fullLabel ? `${item.fullLabel} (${item.block.name})` : item.block.title;
+
+    const metaEl = document.createElement('div');
+    metaEl.className = 'staged-item-meta';
+
+    const badge = document.createElement('span');
+    badge.className = `staged-kind-badge ${item.kind}`;
+    badge.textContent = item.kind === 'component' ? '组件' : '截屏';
+
+    const metaSpan = document.createElement('span');
+    metaSpan.textContent = item.metaText;
+    metaSpan.title = item.metaText;
+
+    metaEl.appendChild(badge);
+    metaEl.appendChild(metaSpan);
+    body.appendChild(titleEl);
+    body.appendChild(metaEl);
+
+    const removeBtn = document.createElement('button');
+    removeBtn.type = 'button';
+    removeBtn.className = 'staged-remove-btn';
+    removeBtn.setAttribute('aria-label', `删除 ${item.displayTitle}`);
+    removeBtn.title = '从状态栏与对话框同步移除此项';
+    removeBtn.innerHTML = ICON_CLOSE_XS;
+    removeBtn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      void removeStagedItemById(item.id);
+    });
+
+    li.appendChild(thumb);
+    li.appendChild(body);
+    li.appendChild(removeBtn);
+    elStagedList.appendChild(li);
+  });
+}
+
+async function syncStagedContextToHost(): Promise<boolean> {
   const caps = app.getHostCapabilities();
   if (!caps?.updateModelContext) return false;
-  stagedContextBlocks.push(block);
-  if (stagedContextBlocks.length > MAX_STAGED_ITEMS) {
-    stagedContextBlocks = stagedContextBlocks.slice(-MAX_STAGED_ITEMS);
-  }
-  await app.updateModelContext({ content: stagedContextBlocks });
-  renderStagedBar();
+  await app.updateModelContext({ content: stagedItems.map((i) => i.block) });
   return true;
 }
 
+async function appendStagedItem(
+  itemInput: Omit<StagedItem, 'id'>,
+): Promise<boolean> {
+  const caps = app.getHostCapabilities();
+  if (!caps?.updateModelContext) return false;
+  const prev = stagedItems.slice();
+  const nextItem: StagedItem = { ...itemInput, id: `st_${++stagedSeq}_${Date.now()}` };
+  stagedItems.push(nextItem);
+  if (stagedItems.length > MAX_STAGED_ITEMS) {
+    stagedItems = stagedItems.slice(-MAX_STAGED_ITEMS);
+  }
+  try {
+    await syncStagedContextToHost();
+    renderStagedBar();
+    return true;
+  } catch (err) {
+    stagedItems = prev;
+    renderStagedBar();
+    throw err;
+  }
+}
+
+async function removeStagedItemById(id: string): Promise<void> {
+  const idx = stagedItems.findIndex((item) => item.id === id);
+  if (idx < 0) return;
+  const prev = stagedItems.slice();
+  const removed = stagedItems[idx];
+  stagedItems = stagedItems.filter((item) => item.id !== id);
+  renderStagedBar();
+  try {
+    await syncStagedContextToHost();
+    showToast(
+      stagedItems.length === 0
+        ? `已移除「${removed.displayTitle}」，对话框附件已清空`
+        : `已同步移除「${removed.displayTitle}」（剩余 ${stagedItems.length} 项）`,
+      'info',
+      2400,
+    );
+  } catch (err) {
+    stagedItems = prev;
+    renderStagedBar();
+    showToast(`移除附件失败: ${String(err)}`, 'error');
+  }
+}
+
 async function clearStagedContext(silent = false): Promise<void> {
-  stagedContextBlocks = [];
+  stagedItems = [];
+  stagedPopoverPinned = false;
   renderStagedBar();
   const caps = app.getHostCapabilities();
   if (caps?.updateModelContext) {
@@ -936,21 +1116,29 @@ elScreenBox.addEventListener('pointerup', async (ev) => {
         device: DeviceInfo;
       } | undefined;
       if (sc) {
-        const label = sc.node?.label || sc.node?.identifier || sc.ocrHit?.text || `(${sc.x}, ${sc.y})`;
+        const rawLabel = sc.node?.label || sc.node?.identifier || sc.ocrHit?.text || `(${sc.x}, ${sc.y})`;
+        const shortLabel = truncateText(rawLabel, 16);
         const fileName = sc.fileName || sc.screenshotPath.split('/').pop() || `${sc.screenshotId}.jpg`;
-        const pillTitle = label ? `${label} · ${fileName}` : fileName;
-        const attached = await appendStagedContextBlock({
-          type: 'resource_link',
-          uri: sc.screenshotUri,
-          name: fileName,
-          title: pillTitle,
-          description: sc.summary || `Selected iOS element ${label} at (${sc.x}, ${sc.y})`,
-          mimeType: 'image/jpeg',
+        const pillTitle = shortLabel ? `${shortLabel} · ${fileName}` : fileName;
+        const attached = await appendStagedItem({
+          kind: 'component',
+          displayTitle: pillTitle,
+          fullLabel: rawLabel,
+          metaText: `${fileName} · (${sc.x}, ${sc.y})`,
+          thumbDataUrl: captureLiveThumbDataUrl(),
+          block: {
+            type: 'resource_link',
+            uri: sc.screenshotUri,
+            name: fileName,
+            title: pillTitle,
+            description: sc.summary || `Selected iOS element ${rawLabel} at (${sc.x}, ${sc.y})`,
+            mimeType: 'image/jpeg',
+          },
         });
         if (attached) {
-          showToast(`已附带「${pillTitle}」（当前共 ${stagedContextBlocks.length} 项，可继续叠加）`, 'success', 3800);
+          showToast(`已附带「${pillTitle}」（当前共 ${stagedItems.length} 项，悬浮状态栏可单项删除）`, 'success', 3800);
         } else {
-          showToast(`已识别组件「${label}」(${sc.x}, ${sc.y})`, 'success');
+          showToast(`已识别组件「${shortLabel}」(${sc.x}, ${sc.y})`, 'success');
         }
       }
     } catch (err) {
@@ -1016,8 +1204,40 @@ elBtnStopMenu.addEventListener('click', (e) => {
   e.stopPropagation();
   elStopMenu.classList.toggle('hidden');
 });
-document.addEventListener('click', () => {
+document.addEventListener('click', (ev) => {
   elStopMenu.classList.add('hidden');
+  if (!(ev.target as HTMLElement)?.closest('#staged-wrap')) {
+    stagedPopoverPinned = false;
+    setStagedPopoverOpen(false);
+  }
+});
+
+elStagedWrap.addEventListener('mouseenter', () => {
+  cancelStagedHoverClose();
+  if (stagedItems.length > 0) setStagedPopoverOpen(true);
+});
+elStagedWrap.addEventListener('mouseleave', () => {
+  scheduleStagedHoverClose();
+});
+elStagedBar.addEventListener('click', (ev) => {
+  if ((ev.target as HTMLElement)?.closest('#btn-clear-staged')) return;
+  ev.stopPropagation();
+  stagedPopoverPinned = !stagedPopoverPinned;
+  setStagedPopoverOpen(stagedPopoverPinned);
+});
+elStagedBar.addEventListener('keydown', (ev) => {
+  if (ev.key === 'Enter' || ev.key === ' ') {
+    ev.preventDefault();
+    stagedPopoverPinned = !stagedPopoverPinned;
+    setStagedPopoverOpen(stagedPopoverPinned);
+  } else if (ev.key === 'Escape') {
+    stagedPopoverPinned = false;
+    setStagedPopoverOpen(false);
+  }
+});
+elBtnPopoverClear.addEventListener('click', (ev) => {
+  ev.stopPropagation();
+  void clearStagedContext(false);
 });
 
 async function startOrConnectSelectedDevice() {
@@ -1102,7 +1322,10 @@ elBtnPickCancel.addEventListener('click', (e) => {
   setPickMode(false);
 });
 
-elBtnClearStaged.addEventListener('click', () => void clearStagedContext(false));
+elBtnClearStaged.addEventListener('click', (ev) => {
+  ev.stopPropagation();
+  void clearStagedContext(false);
+});
 
 elBtnAttachShot.addEventListener('click', async () => {
   elBtnAttachShot.disabled = true;
@@ -1119,16 +1342,24 @@ elBtnAttachShot.addEventListener('click', async () => {
     } | undefined;
     if (sc?.resourceUri) {
       const fileName = sc.fileName || sc.filePath?.split('/').pop() || `${sc.resourceId ?? 'ios'}.jpg`;
-      const attached = await appendStagedContextBlock({
-        type: 'resource_link',
-        uri: sc.resourceUri,
-        name: fileName,
-        title: fileName,
-        description: `iOS screenshot (${currentStatus?.activeDevice?.name ?? 'Simulator'}, ${sc.logicalWidth}x${sc.logicalHeight}pt) -> ${sc.filePath ?? ''}`,
-        mimeType: sc.mimeType ?? 'image/jpeg',
+      const devName = currentStatus?.activeDevice?.name ?? 'iOS Simulator';
+      const dim = sc.logicalWidth && sc.logicalHeight ? `${sc.logicalWidth}×${sc.logicalHeight}pt` : '';
+      const attached = await appendStagedItem({
+        kind: 'screenshot',
+        displayTitle: fileName,
+        metaText: dim ? `${devName} · ${dim}` : devName,
+        thumbDataUrl: captureLiveThumbDataUrl(),
+        block: {
+          type: 'resource_link',
+          uri: sc.resourceUri,
+          name: fileName,
+          title: fileName,
+          description: `iOS screenshot (${devName}, ${sc.logicalWidth}x${sc.logicalHeight}pt) -> ${sc.filePath ?? ''}`,
+          mimeType: sc.mimeType ?? 'image/jpeg',
+        },
       });
       if (attached) {
-        showToast(`已附带「${fileName}」（当前共 ${stagedContextBlocks.length} 项，可继续截取叠加）`, 'success', 3800);
+        showToast(`已附带「${fileName}」（当前共 ${stagedItems.length} 项，悬浮状态栏可单项删除）`, 'success', 3800);
       } else {
         showToast(`已保存截屏到缓存: ${fileName}`, 'success');
       }

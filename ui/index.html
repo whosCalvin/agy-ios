@@ -91,10 +91,24 @@
 
       <!-- Bottom Control Deck: 3 Clear, Self-Explanatory Tiers -->
       <section class="control-deck" aria-label="控制面板">
-        <!-- Staged Attachments Summary Bar (shown only when >=1 screenshot/component is staged) -->
-        <div id="staged-bar" class="staged-bar hidden">
-          <span id="staged-count" class="staged-count">已附带 0 项到对话框</span>
-          <button id="btn-clear-staged" class="staged-clear-btn" title="清空当前附带到对话框的所有截屏与组件">清空附件</button>
+        <!-- Staged Attachments Summary Bar + Hover Popover List -->
+        <div id="staged-wrap" class="staged-wrap hidden">
+          <div id="staged-popover" class="staged-popover hidden" role="dialog" aria-label="已附带附件列表">
+            <div class="staged-popover-header">
+              <span id="staged-popover-title" class="staged-popover-title">已附带附件 (0/12)</span>
+              <button id="btn-popover-clear" class="staged-clear-btn" title="清空当前附带到对话框的所有截屏与组件">全部清空</button>
+            </div>
+            <ul id="staged-list" class="staged-list"></ul>
+            <div class="staged-popover-note">在此删除会实时同步对话框胶囊；在对话框内点 × 无法反向通知状态栏</div>
+          </div>
+
+          <div id="staged-bar" class="staged-bar" tabindex="0" title="悬浮或点击展开附件列表，支持单项删除并与对话框同步">
+            <div class="staged-summary">
+              <svg class="ic-xs staged-chevron" viewBox="0 0 24 24"><polyline points="18 15 12 9 6 15"/></svg>
+              <span id="staged-count" class="staged-count">已附带 0 项</span>
+            </div>
+            <button id="btn-clear-staged" class="staged-clear-btn" title="清空当前附带到对话框的所有截屏与组件">清空附件</button>
+          </div>
         </div>
 
         <!-- Tier 1: AI Collaboration (Primary Actions) -->
