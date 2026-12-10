@@ -739,7 +739,11 @@ async function main() {
           shutdownAll: args.shutdownSimulator !== false && !args.udid,
           udid: args.udid,
         });
-        return asText(res.message, res as unknown as Record<string, unknown>);
+        const [status, devices] = await Promise.all([
+          controller.getStatus(),
+          controller.listAllDevices(),
+        ]);
+        return asText(res.message, { ...res, status, devices });
       } catch (err) {
         return asError(err);
       }

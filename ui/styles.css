@@ -107,6 +107,12 @@ html, body {
 }
 .status-dot.stopped {
   background: #94a3b8;
+  box-shadow: none;
+}
+.status-dot.connecting,
+.status-dot.stopping {
+  background: #f59e0b;
+  box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.22);
 }
 .status-dot.error {
   background: #ef4444;
@@ -490,11 +496,13 @@ html, body {
   font-size: 13px;
   font-weight: 600;
   color: #f8fafc;
+  text-wrap: balance;
 }
 .idle-sub {
   font-size: 11.5px;
   color: #94a3b8;
-  max-width: 224px;
+  max-width: 244px;
+  text-wrap: balance;
 }
 .idle-actions {
   display: flex;
@@ -502,7 +510,7 @@ html, body {
   gap: 6px;
   margin-top: 6px;
   width: 100%;
-  max-width: 200px;
+  max-width: 240px;
 }
 
 /* 3-Tier Control Deck */

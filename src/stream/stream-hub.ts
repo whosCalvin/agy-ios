@@ -775,11 +775,12 @@ export class StreamHub {
 
   async stopStreamingOnly(): Promise<string[]> {
     const stopped: string[] = [];
+    const kills: Promise<void>[] = [];
     if (this.streamProc) {
       const p = this.streamProc;
       this.streamProc = null;
       stopped.push('axe:stream-video');
-      await killProcessSafely(p);
+      kills.push(killProcessSafely(p, 400));
     }
     if (this.fallbackTimer) {
       clearInterval(this.fallbackTimer);
@@ -791,35 +792,23 @@ export class StreamHub {
     }
     this.engine = 'none';
     this.decoder.reset();
+    await Promise.all(kills);
     return stopped;
   }
 
   /**
-   * One-click Stop & Clean Cache:
-   * - Stops all live stream, log stream, axe serve, auto-clipboard, and WDA tunnel processes
-   * - Clears in-memory frame buffer & disconnects MJPEG responses cleanly
-   * - Wipes plugin cache directory (screenshots, OCR temp PNGs, logs, temp)
-   * - Optionally shuts down ALL booted iOS Simulators (or a specific udid) so zero "[运行中]" devices remain!
+   * One-click Stop & Clean Cache (parallelized for minimal latency):
+   * - Stops all live stream, log stream, axe serve, auto-clipboard, and WDA tunnel processes in parallel
+   * - Clears in-memory frame buffer & disconnects MJPEG responses immediately
+   * - Wipes plugin cache directory
+   * - Optionally shuts down ALL booted iOS Simulators (or a specific udid)
    */
   async stopAllAndClean(options?: { shutdownSimulator?: boolean; shutdownAll?: boolean; udid?: string }): Promise<StopCleanResult> {
     this.manuallyStopped = true;
     this.lastError = undefined;
     this.clearIdleTimer();
 
-    const stoppedProcesses: string[] = [];
-    stoppedProcesses.push(...(await this.stopStreamingOnly()));
-
-    if (await this.stopLogStream()) {
-      stoppedProcesses.push('simctl:log-stream');
-    }
-
-    const axeStopped = await axePool.closeAll();
-    stoppedProcesses.push(...axeStopped);
-
-    const wdaStopped = await this.wda.disconnect();
-    stoppedProcesses.push(...wdaStopped);
-
-    // Close active MJPEG HTTP clients so browser/iframe stops spinning immediately
+    // Immediately drop MJPEG clients and frame buffers so nothing streams while killing processes
     for (const res of this.mjpegClients) {
       try {
         res.end();
@@ -837,31 +826,45 @@ export class StreamHub {
     this.avgFrameBytes = 0;
     this.fpsWindowTimestamps = [];
 
-    const { freedBytes, deletedFiles } = await this.cache.cleanAll();
-
-    let simShutdown = false;
-    let shutdownCount = 0;
     const targetUdid = options?.udid ?? this.activeDevice?.udid;
-    if (options?.shutdownSimulator || options?.shutdownAll) {
-      try {
-        if (options?.udid && !options?.shutdownAll) {
-          simShutdown = await shutdownSimulator(options.udid);
-          shutdownCount = simShutdown ? 1 : 0;
-          if (simShutdown) stoppedProcesses.push(`simulator:${options.udid.slice(0, 8)}`);
-        } else {
-          shutdownCount = await shutdownAllSimulators();
-          simShutdown = shutdownCount > 0;
-          if (simShutdown) stoppedProcesses.push(`simulators(${shutdownCount})`);
+
+    // Run all teardown operations in parallel for snappy shutdown
+    const [streamStopped, logStopped, axeStopped, wdaStopped, cleanStats, simRes] = await Promise.all([
+      this.stopStreamingOnly(),
+      this.stopLogStream(),
+      axePool.closeAll(),
+      this.wda.disconnect(),
+      this.cache.cleanAll(),
+      (async (): Promise<{ simShutdown: boolean; shutdownCount: number }> => {
+        if (!options?.shutdownSimulator && !options?.shutdownAll) {
+          return { simShutdown: false, shutdownCount: 0 };
         }
-        this.activeDevice = null;
-      } catch (err) {
-        this.lastError = String(err);
-      }
+        try {
+          if (options?.udid && !options?.shutdownAll) {
+            const ok = await shutdownSimulator(options.udid);
+            return { simShutdown: ok, shutdownCount: ok ? 1 : 0 };
+          }
+          const count = await shutdownAllSimulators();
+          return { simShutdown: count > 0, shutdownCount: count };
+        } catch (err) {
+          this.lastError = String(err);
+          return { simShutdown: false, shutdownCount: 0 };
+        }
+      })(),
+    ]);
+
+    const stoppedProcesses: string[] = [...streamStopped];
+    if (logStopped) stoppedProcesses.push('simctl:log-stream');
+    stoppedProcesses.push(...axeStopped, ...wdaStopped);
+    if (simRes.simShutdown) {
+      stoppedProcesses.push(`simulators(${simRes.shutdownCount})`);
+      this.activeDevice = null;
     }
 
+    const { freedBytes, deletedFiles } = cleanStats;
     const parts: string[] = [];
-    if (shutdownCount > 0) {
-      parts.push(`已关闭 ${shutdownCount} 台运行中的模拟器`);
+    if (simRes.shutdownCount > 0) {
+      parts.push(`已关闭 ${simRes.shutdownCount} 台运行中的模拟器`);
     }
     parts.push(
       stoppedProcesses.length > 0
@@ -876,7 +879,7 @@ export class StreamHub {
       stoppedProcesses,
       freedBytes,
       deletedFiles,
-      simulatorShutdown: simShutdown,
+      simulatorShutdown: simRes.simShutdown,
       udid: targetUdid,
       message: parts.join('；'),
     };

@@ -178,6 +178,8 @@ let useMcpFrameFallback = false;
 let pickMode = false;
 let pendingSelectedUdid: string | null = null;
 let lastStopMessage: string | null = null;
+let uiStateEpoch = 0;
+let stoppingInProgress = false;
 let logRenderScheduled = false;
 let toastTimer: number | null = null;
 let logBuffer: string[] = [];
@@ -263,8 +265,9 @@ function applyFrameStyle(next: FrameStyle) {
   elFrameNone.classList.toggle('active', next === 'none');
 }
 
-function setIdleState(mode: 'stopped' | 'no-device' | 'connecting' | 'live', detail?: string) {
+function setIdleState(mode: 'stopped' | 'stopping' | 'no-device' | 'connecting' | 'live', detail?: string) {
   if (mode === 'live') {
+    elStatusDot.className = 'status-dot streaming';
     elIdleOverlay.classList.add('hidden');
     if (receivedBinaryFrame) {
       elLiveCanvas.classList.remove('hidden');
@@ -283,7 +286,15 @@ function setIdleState(mode: 'stopped' | 'no-device' | 'connecting' | 'live', det
   receivedBinaryFrame = false;
   pendingFrameBlob = null;
 
-  if (mode === 'stopped') {
+  if (mode === 'stopping') {
+    elStatusDot.className = 'status-dot stopping';
+    elIdleIcon.innerHTML = ICON_POWER;
+    elIdleTitle.textContent = '正在关闭并清理缓存…';
+    elIdleSub.textContent = detail || '正在停止后台推流与模拟器进程，马上完成';
+    elBtnResume.classList.add('hidden');
+    elBtnBootSim.classList.add('hidden');
+  } else if (mode === 'stopped') {
+    elStatusDot.className = 'status-dot stopped';
     const picked = [...allDevices.simulators, ...allDevices.physical].find(
       (d) => d.udid === (pendingSelectedUdid || elDeviceSelect.value),
     );
@@ -291,10 +302,10 @@ function setIdleState(mode: 'stopped' | 'no-device' | 'connecting' | 'live', det
     if (picked) {
       const running = picked.state === 'Booted' || picked.state === 'Connected';
       elIdleTitle.textContent = running
-        ? `已暂停（当前选中 ${picked.name}）`
-        : `已关闭（${picked.name} 未运行）`;
+        ? `已暂停 · ${picked.name}`
+        : `已关闭 · ${picked.name}`;
       elIdleSub.textContent = detail || '所有后台进程已停止、缓存已清空。切换设备不会自动启动，需手动点击下方按钮。';
-      elBtnResume.innerHTML = `<svg class="ic" viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"/></svg><span>${running ? `连接 ${picked.name}` : `启动并连接 ${picked.name}`}</span>`;
+      elBtnResume.innerHTML = `<svg class="ic" viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"/></svg><span>${running ? `连接 ${picked.name}` : `启动 ${picked.name}`}</span>`;
     } else {
       elIdleTitle.textContent = '已关闭模拟器并清理缓存';
       elIdleSub.textContent = detail || '所有运行中的模拟器与后台进程已退出，缓存已清空。需要时请手动点击下方启动。';
@@ -303,18 +314,20 @@ function setIdleState(mode: 'stopped' | 'no-device' | 'connecting' | 'live', det
     elBtnResume.classList.remove('hidden');
     elBtnBootSim.classList.add('hidden');
   } else if (mode === 'no-device') {
+    elStatusDot.className = 'status-dot idle';
     const picked = allDevices.simulators.find((d) => d.udid === (pendingSelectedUdid || elDeviceSelect.value));
     elIdleIcon.innerHTML = ICON_PHONE;
-    elIdleTitle.textContent = picked ? `${picked.name} 当前未运行` : '当前没有运行中的 iOS 模拟器';
+    elIdleTitle.textContent = picked ? `未运行 · ${picked.name}` : '当前没有运行中的模拟器';
     elIdleSub.textContent = detail || '点击下方按钮显式启动选中的模拟器，切换下拉框不会自动启动。';
     elBtnResume.classList.add('hidden');
     elBtnBootSim.classList.remove('hidden');
-    elBtnBootSim.textContent = picked ? `启动并连接 ${picked.name}` : '启动默认 iPhone 模拟器';
+    elBtnBootSim.textContent = picked ? `启动 ${picked.name}` : '启动默认 iPhone 模拟器';
   } else {
+    elStatusDot.className = 'status-dot connecting';
     elIdleIcon.innerHTML = ICON_SYNC;
     elIdleTitle.textContent = '正在建立实时画面流…';
     elIdleSub.textContent = detail || '正在连接到本机 iOS Simulator';
-    elBtnResume.classList.remove('hidden');
+    elBtnResume.classList.add('hidden');
     elBtnBootSim.classList.add('hidden');
   }
 }
@@ -428,6 +441,9 @@ function connectStream(status: StreamStatus) {
       ws = new WebSocket(`${status.wsOrigin}/ws`);
       ws.binaryType = 'blob';
       ws.onmessage = (ev) => {
+        if (stoppingInProgress || currentStatus?.manuallyStopped) {
+          if (ev.data instanceof Blob) return;
+        }
         if (ev.data instanceof Blob) {
           pendingFrameBlob = ev.data;
           void pumpCanvasFrames();
@@ -436,6 +452,7 @@ function connectStream(status: StreamStatus) {
         try {
           const msg = JSON.parse(String(ev.data)) as { type: string; data: unknown };
           if (msg.type === 'status') {
+            if (stoppingInProgress) return;
             applyStatus(msg.data as StreamStatus, false);
           } else if (msg.type === 'agent_action') {
             renderAgentCursor(msg.data as AgentActionEvent);
@@ -517,7 +534,8 @@ function applyDevices(devices: { simulators: DeviceInfo[]; physical: DeviceInfo[
 function applyStatus(status: StreamStatus, triggerStream = true) {
   currentStatus = status;
 
-  elStatusDot.className = `status-dot ${status.state}`;
+  // Keep status dot strictly aligned with actual stopped/live state
+  elStatusDot.className = `status-dot ${status.manuallyStopped ? 'stopped' : status.state}`;
   elFooterDevice.textContent = status.activeDevice
     ? `${status.activeDevice.name} · ${status.activeDevice.logicalWidth}×${status.activeDevice.logicalHeight}pt`
     : '未连接设备';
@@ -648,8 +666,11 @@ function renderLogs() {
 }
 
 async function refreshStatus() {
+  const epoch = uiStateEpoch;
   try {
     const res = await app.callServerTool({ name: 'ios_app_status', arguments: {} });
+    // Drop stale response if user clicked Stop / Start / Switch while this request was in flight
+    if (epoch !== uiStateEpoch || stoppingInProgress) return;
     const sc = res.structuredContent as {
       status?: StreamStatus;
       devices?: { simulators: DeviceInfo[]; physical: DeviceInfo[]; activeUdid: string | null };
@@ -657,28 +678,60 @@ async function refreshStatus() {
     if (sc?.devices) applyDevices(sc.devices);
     if (sc?.status) applyStatus(sc.status, true);
   } catch (err) {
-    showToast(`刷新失败: ${String(err)}`, 'error');
+    if (epoch === uiStateEpoch) {
+      showToast(`刷新失败: ${String(err)}`, 'error');
+    }
   }
 }
 
 async function performStopAndClean(shutdownSimulator: boolean) {
   elStopMenu.classList.add('hidden');
+  const myEpoch = ++uiStateEpoch;
+  stoppingInProgress = true;
   elBtnStopClean.disabled = true;
+
+  // Instant optimistic UI update (< 16ms): kill local stream display, turn dot grey/amber, clear running badges immediately!
+  stopFallbackPolling();
+  if (currentStatus) {
+    currentStatus = { ...currentStatus, state: 'stopped', manuallyStopped: true, activeProcesses: [] };
+  }
+  setIdleState('stopping', shutdownSimulator ? '正在关闭全部运行中的模拟器并清空缓存…' : '正在停止后台推流并清空缓存…');
+  elFooterDevice.textContent = '已停止';
+  elFooterStats.textContent = '缓存 0 B · 0 进程';
+  if (shutdownSimulator && allDevices.simulators.length > 0) {
+    applyDevices({
+      simulators: allDevices.simulators.map((s) => ({ ...s, state: 'Shutdown' })),
+      physical: allDevices.physical,
+      activeUdid: null,
+    });
+  }
+
   try {
-    stopFallbackPolling();
     const res = await app.callServerTool({
       name: 'ios_stop_and_clean',
       arguments: { shutdownSimulator },
     });
-    const sc = res.structuredContent as StopCleanResult | undefined;
-    const msg = sc?.message || '已停止推流并清理缓存';
+    if (myEpoch !== uiStateEpoch) return;
+    const sc = res.structuredContent as (StopCleanResult & {
+      status?: StreamStatus;
+      devices?: { simulators: DeviceInfo[]; physical: DeviceInfo[]; activeUdid: string | null };
+    }) | undefined;
+    const msg = sc?.message || '已关闭并清理缓存';
     lastStopMessage = msg;
-    showToast(msg, 'success', 6000);
-    setIdleState('stopped', msg);
-    await refreshStatus();
+    stoppingInProgress = false;
+    if (sc?.devices) applyDevices(sc.devices);
+    if (sc?.status) {
+      applyStatus(sc.status, false);
+    } else {
+      setIdleState('stopped', msg);
+    }
+    showToast(msg, 'success', 5500);
   } catch (err) {
+    stoppingInProgress = false;
     showToast(`清理失败: ${String(err)}`, 'error');
+    await refreshStatus();
   } finally {
+    stoppingInProgress = false;
     elBtnStopClean.disabled = false;
   }
 }
@@ -853,6 +906,9 @@ document.addEventListener('click', () => {
 });
 
 async function startOrConnectSelectedDevice() {
+  const myEpoch = ++uiStateEpoch;
+  stoppingInProgress = false;
+  lastStopMessage = null;
   const targetUdid = pendingSelectedUdid || elDeviceSelect.value || undefined;
   const chosen = [...allDevices.simulators, ...allDevices.physical].find((d) => d.udid === targetUdid);
   useMcpFrameFallback = false;
@@ -860,7 +916,7 @@ async function startOrConnectSelectedDevice() {
 
   try {
     if (chosen && chosen.kind === 'simulator' && chosen.state !== 'Booted') {
-      setIdleState('connecting', `正在启动 ${chosen.name}，首次启动约需 10~20 秒…`);
+      setIdleState('connecting', `正在启动 ${chosen.name}，首次启动约需 5~15 秒…`);
       await app.callServerTool({ name: 'ios_devices', arguments: { action: 'boot', udid: chosen.udid } });
     } else if (!chosen) {
       setIdleState('connecting', '正在启动默认 iPhone 模拟器…');
@@ -869,13 +925,17 @@ async function startOrConnectSelectedDevice() {
       setIdleState('connecting', `正在连接 ${chosen.name}…`);
       await app.callServerTool({ name: 'ios_devices', arguments: { action: 'select', udid: chosen.udid } });
     }
+    if (myEpoch !== uiStateEpoch) return;
     const res = await app.callServerTool({ name: 'ios_app_resume', arguments: { udid: chosen?.udid } });
+    if (myEpoch !== uiStateEpoch) return;
     const sc = res.structuredContent as { status?: StreamStatus } | undefined;
     if (sc?.status) applyStatus(sc.status, true);
     await refreshStatus();
   } catch (err) {
-    showToast(`启动或连接失败: ${String(err)}`, 'error');
-    await refreshStatus();
+    if (myEpoch === uiStateEpoch) {
+      showToast(`启动或连接失败: ${String(err)}`, 'error');
+      await refreshStatus();
+    }
   }
 }
 
