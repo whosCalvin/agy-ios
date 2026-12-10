@@ -62,9 +62,6 @@
               spellcheck="false"
               aria-label="模拟器键盘直输代理"
             />
-            <div id="kb-pill" class="kb-pill hidden" title="可直接用 Mac 键盘打中英文或按 ⌘V 粘贴，按 Esc 退出">
-              <span>键盘直输 · 支持中文与 ⌘V</span>
-            </div>
             <div class="shell-home-bar" aria-hidden="true"></div>
 
             <!-- Self-Explanatory Pick Mode Banner with Explicit Cancel -->
@@ -224,6 +221,18 @@
       <!-- Drawer 3: View, Auto-Clipboard & USB Physical Device -->
       <section id="drawer-view" class="drawer hidden">
         <div class="drawer-grid">
+          <div class="setting-row">
+            <div class="setting-meta">
+              <span class="setting-title">操作轨迹提示</span>
+              <span class="setting-desc">是否在画面上叠加点击波纹与滑动虚线</span>
+            </div>
+            <div class="seg-group">
+              <button id="trail-ai" class="seg-btn active">仅 AI</button>
+              <button id="trail-all" class="seg-btn">全部</button>
+              <button id="trail-off" class="seg-btn">关闭</button>
+            </div>
+          </div>
+
           <div class="setting-row">
             <div class="setting-meta">
               <span class="setting-title">剪贴板自动同步</span>

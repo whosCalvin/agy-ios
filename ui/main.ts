@@ -88,7 +88,6 @@ const canvasCtx = elLiveCanvas.getContext('2d', { alpha: false, desynchronized: 
 const elLiveImg = $<HTMLImageElement>('live-img');
 const elCursorLayer = document.getElementById('cursor-layer') as unknown as SVGSVGElement;
 const elImeProxy = $<HTMLInputElement>('ime-proxy');
-const elKbPill = $<HTMLDivElement>('kb-pill');
 const elPickBanner = $<HTMLDivElement>('pick-banner');
 const elBtnPickCancel = $<HTMLButtonElement>('btn-pick-cancel');
 const elIdleOverlay = $<HTMLDivElement>('idle-overlay');
@@ -115,7 +114,10 @@ const elDrawerEnv = $<HTMLElement>('drawer-env');
 const elDrawerLogs = $<HTMLElement>('drawer-logs');
 const elDrawerView = $<HTMLElement>('drawer-view');
 
-// Auto-sync clipboard controls (inside View & Settings drawer)
+// Auto-sync clipboard & touch trail controls (inside View & Settings drawer)
+const elTrailAi = $<HTMLButtonElement>('trail-ai');
+const elTrailAll = $<HTMLButtonElement>('trail-all');
+const elTrailOff = $<HTMLButtonElement>('trail-off');
 const elBtnAutosyncOn = $<HTMLButtonElement>('btn-autosync-on');
 const elBtnAutosyncOff = $<HTMLButtonElement>('btn-autosync-off');
 
@@ -227,9 +229,11 @@ function syncLiveControls(isLive: boolean) {
 
 type SizeMode = 'fit' | 's' | 'm' | 'l' | 'zoom';
 type FrameStyle = 'shell' | 'bezel' | 'none';
+type TrailMode = 'ai' | 'all' | 'off';
 let sizeMode: SizeMode = 'fit';
 let zoomPct = 100;
 let frameStyle: FrameStyle = 'shell';
+let trailMode: TrailMode = 'ai';
 
 function fmtBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -306,6 +310,16 @@ function applyFrameStyle(next: FrameStyle) {
   elFrameNone.classList.toggle('active', next === 'none');
 }
 
+function applyTrailMode(next: TrailMode) {
+  trailMode = next;
+  elTrailAi.classList.toggle('active', next === 'ai');
+  elTrailAll.classList.toggle('active', next === 'all');
+  elTrailOff.classList.toggle('active', next === 'off');
+  if (next === 'off') {
+    elCursorLayer.innerHTML = '';
+  }
+}
+
 function setIdleState(mode: 'stopped' | 'stopping' | 'no-device' | 'connecting' | 'live', detail?: string) {
   if (mode === 'live') {
     elStatusDot.className = 'status-dot streaming';
@@ -326,7 +340,6 @@ function setIdleState(mode: 'stopped' | 'stopping' | 'no-device' | 'connecting' 
   elLiveCanvas.classList.add('hidden');
   elLiveImg.classList.add('hidden');
   elLiveImg.removeAttribute('src');
-  elKbPill.classList.add('hidden');
   receivedBinaryFrame = false;
   pendingFrameBlob = null;
 
@@ -632,9 +645,12 @@ function applyStatus(status: StreamStatus, triggerStream = true) {
 }
 
 function renderAgentCursor(ev: AgentActionEvent) {
+  const isUser = ev.method === 'user';
+  if (trailMode === 'off') return;
+  if (trailMode === 'ai' && isUser) return;
+
   const ns = 'http://www.w3.org/2000/svg';
   const g = document.createElementNS(ns, 'g');
-  const isUser = ev.method === 'user';
   const color = isUser ? '#38bdf8' : '#f43f5e';
 
   if (ev.kind === 'tap' && typeof ev.x === 'number' && typeof ev.y === 'number') {
@@ -1133,14 +1149,8 @@ function flushAsciiBuffer() {
   sendFastInput({ type: 'type', text: pending }, { kind: 'type', text: pending });
 }
 
-elImeProxy.addEventListener('focus', () => {
-  if (elIdleOverlay.classList.contains('hidden')) {
-    elKbPill.classList.remove('hidden');
-  }
-});
 elImeProxy.addEventListener('blur', () => {
   flushAsciiBuffer();
-  elKbPill.classList.add('hidden');
 });
 
 elImeProxy.addEventListener('compositionstart', () => {
@@ -1380,6 +1390,10 @@ elBtnZoomIn.addEventListener('click', () => {
   zoomPct = Math.min(125, zoomPct + 10);
   applyViewportSizing();
 });
+
+elTrailAi.addEventListener('click', () => applyTrailMode('ai'));
+elTrailAll.addEventListener('click', () => applyTrailMode('all'));
+elTrailOff.addEventListener('click', () => applyTrailMode('off'));
 
 elFrameShell.addEventListener('click', () => applyFrameStyle('shell'));
 elFrameBezel.addEventListener('click', () => applyFrameStyle('bezel'));
