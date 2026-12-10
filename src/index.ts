@@ -7,7 +7,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { z } from 'zod';
 import { CacheManager, formatBytes } from './cache.js';
 import { IosController } from './controller.js';
-import { formatSnapshotCompact, type HardwareButton } from './drivers/axe.js';
+import type { HardwareButton } from './drivers/axe.js';
 
 const APP_URI = 'ui://agy-ios/pane.html';
 
@@ -239,28 +239,36 @@ async function main() {
   );
 
   // ---------------------------------------------------------------------------
-  // 3. Token-Efficient UI Snapshot (AXe Accessibility + optional Vision OCR)
+  // 3. Token-Efficient UI Snapshot (Ultra-Compact DSL + Incremental Diff + OCR)
   // ---------------------------------------------------------------------------
   server.registerTool(
     'ios_snapshot',
     {
       title: 'Inspect iOS UI Tree',
       description:
-        'Capture a token-efficient accessibility UI snapshot with short @e1/@e2 refs and logical coordinates. Automatically adds Apple Vision OCR when the accessibility tree is sparse (e.g., Flutter custom canvas) or when includeOcr=true.',
+        'Ultra-compact UI snapshot (e1 B "Login" #id x,y). Use diff=true after actions to return ONLY changed elements (10x-100x fewer tokens). Use interactiveOnly=true or filter to narrow output.',
       inputSchema: {
         udid: z.string().optional(),
-        includeOcr: z.boolean().optional().describe('Force include Apple Vision OCR results (default: auto when tree is sparse).'),
-        maxNodes: z.number().int().min(10).max(500).optional(),
+        diff: z.boolean().optional().describe('Return incremental +/-/~ diff against previous snapshot.'),
+        interactiveOnly: z.boolean().optional().describe('Only return buttons, inputs, tabs, cells, switches, and nodes with ids.'),
+        filter: z.string().optional().describe('Case-insensitive substring filter on label/id/type.'),
+        includeOcr: z.boolean().optional().describe('Force include Apple Vision OCR (auto when tree is sparse).'),
+        maxNodes: z.number().int().min(10).max(400).optional(),
+        verbose: z.boolean().optional().describe('Include [wxh] dimensions on each node.'),
       },
     },
     async (args) => {
       try {
         const snap = await controller.snapshotUi({
           udid: args.udid,
+          diff: args.diff,
+          interactiveOnly: args.interactiveOnly,
+          filter: args.filter,
           includeOcr: args.includeOcr,
           maxNodes: args.maxNodes,
+          verbose: args.verbose,
         });
-        return asText(formatSnapshotCompact(snap), { snapshot: snap });
+        return asText(snap.formatted);
       } catch (err) {
         return asError(err);
       }
@@ -274,8 +282,7 @@ async function main() {
     'ios_ui_rows',
     {
       title: 'Inspect List Rows',
-      description:
-        'Group visible UI elements into indexed rows (row #0, #1, ...) with extracted labels and parsed numeric counters, ideal for list navigation and count assertions.',
+      description: 'Compact indexed list rows ([0] "text" nums=[...] x,y) for list navigation and count assertions.',
       inputSchema: {
         udid: z.string().optional(),
       },
@@ -285,12 +292,9 @@ async function main() {
         const res = await controller.getUiRows(args.udid);
         const lines = res.rows.map(
           (r) =>
-            `[${r.index}] "${r.text}"${r.numbers.length ? ` nums=[${r.numbers.join(',')}]` : ''} @(${Math.round(r.centerX)},${Math.round(r.centerY)})`,
+            `[${r.index}] "${r.text.slice(0, 64)}"${r.numbers.length ? ` #(${r.numbers.join(',')})` : ''} ${Math.round(r.centerX)},${Math.round(r.centerY)}`,
         );
-        return asText(
-          `Found ${res.rows.length} rows on ${res.udid}:\n${lines.join('\n')}`,
-          res as unknown as Record<string, unknown>,
-        );
+        return asText(`Rows (${res.rows.length}):\n${lines.join('\n')}`);
       } catch (err) {
         return asError(err);
       }
@@ -305,18 +309,18 @@ async function main() {
     {
       title: 'Tap iOS Element',
       description:
-        'Smart tap on iOS screen by @ref (from ios_snapshot), accessibility id, label (auto-falls back to Apple Vision OCR!), explicit ocrText, rowIndex (from ios_ui_rows), or logical (x, y) coordinates. Broadcasts agent cursor overlay to side pane.',
+        'Tap by @ref, id, label (auto Vision OCR fallback), ocrText, rowIndex, or (x,y). Broadcasts cursor to side pane.',
       inputSchema: {
         udid: z.string().optional(),
-        ref: z.string().optional().describe('Short ref like "@e5" from ios_snapshot.'),
-        id: z.string().optional().describe('Accessibility identifier.'),
-        label: z.string().optional().describe('Accessibility label (auto-falls back to Vision OCR if not in AX tree).'),
-        ocrText: z.string().optional().describe('Find visible text directly via Apple Vision OCR (supports zh-Hans/zh-Hant/en-US).'),
-        rowIndex: z.number().int().min(0).optional().describe('Row index from ios_ui_rows.'),
-        x: z.number().optional().describe('Logical X in points.'),
-        y: z.number().optional().describe('Logical Y in points.'),
-        matchIndex: z.number().int().min(0).optional().describe('0-based index when multiple matches exist.'),
-        holdSec: z.number().min(0).max(10).optional().describe('Long-press duration in seconds.'),
+        ref: z.string().optional().describe('Ref like "e5" or "@e5" from ios_snapshot.'),
+        id: z.string().optional(),
+        label: z.string().optional().describe('AX label (falls back to Vision OCR automatically).'),
+        ocrText: z.string().optional().describe('Visible text via Apple Vision OCR (zh/en).'),
+        rowIndex: z.number().int().min(0).optional(),
+        x: z.number().optional(),
+        y: z.number().optional(),
+        matchIndex: z.number().int().min(0).optional(),
+        holdSec: z.number().min(0).max(10).optional(),
         doubleTap: z.boolean().optional(),
         twoFingers: z.boolean().optional(),
       },
@@ -325,8 +329,7 @@ async function main() {
       try {
         const res = await controller.smartTap(args);
         return asText(
-          `Tapped (${Math.round(res.tapped.x)}, ${Math.round(res.tapped.y)}) via ${res.method}${res.matchedLabel ? ` ["${res.matchedLabel}"]` : ''}.`,
-          res as unknown as Record<string, unknown>,
+          `tap ${Math.round(res.tapped.x)},${Math.round(res.tapped.y)} (${res.method}${res.matchedLabel ? ` "${res.matchedLabel}"` : ''})`,
         );
       } catch (err) {
         return asError(err);
@@ -341,7 +344,7 @@ async function main() {
     'ios_swipe',
     {
       title: 'Swipe iOS Screen',
-      description: 'Swipe by direction ("up" scrolls down, "down" scrolls up, "left", "right") or explicit logical coordinates (x1,y1)->(x2,y2).',
+      description: 'Swipe by direction (up/down/left/right) or (x1,y1)->(x2,y2).',
       inputSchema: {
         udid: z.string().optional(),
         direction: z.enum(['up', 'down', 'left', 'right']).optional(),
@@ -356,9 +359,74 @@ async function main() {
       try {
         const res = await controller.swipe(args);
         return asText(
-          `Swiped (${Math.round(res.from.x)},${Math.round(res.from.y)}) -> (${Math.round(res.to.x)},${Math.round(res.to.y)}) on ${res.udid}.`,
-          res as unknown as Record<string, unknown>,
+          `swipe ${Math.round(res.from.x)},${Math.round(res.from.y)}->${Math.round(res.to.x)},${Math.round(res.to.y)}`,
         );
+      } catch (err) {
+        return asError(err);
+      }
+    },
+  );
+
+  // ---------------------------------------------------------------------------
+  // 7. Multi-Step Macro Batch (eliminates N LLM round-trips!)
+  // ---------------------------------------------------------------------------
+  server.registerTool(
+    'ios_batch',
+    {
+      title: 'Batch iOS Actions',
+      description:
+        'Execute multiple UI actions (tap, swipe, type, button, waitMs, env) in ONE tool call and optionally return a compact diff snapshot. Greatly cuts LLM turns and total token usage.',
+      inputSchema: {
+        udid: z.string().optional(),
+        steps: z
+          .array(
+            z.object({
+              tap: z
+                .object({
+                  ref: z.string().optional(),
+                  id: z.string().optional(),
+                  label: z.string().optional(),
+                  ocrText: z.string().optional(),
+                  rowIndex: z.number().int().min(0).optional(),
+                  x: z.number().optional(),
+                  y: z.number().optional(),
+                })
+                .optional(),
+              swipe: z
+                .object({
+                  direction: z.enum(['up', 'down', 'left', 'right']).optional(),
+                  x1: z.number().optional(),
+                  y1: z.number().optional(),
+                  x2: z.number().optional(),
+                  y2: z.number().optional(),
+                  durationSec: z.number().min(0.1).max(5).optional(),
+                })
+                .optional(),
+              type: z.string().optional(),
+              button: z.enum(['home', 'lock', 'siri', 'side-button', 'apple-pay', 'enter', 'delete']).optional(),
+              waitMs: z.number().int().min(0).max(10000).optional(),
+              env: z
+                .object({
+                  appearance: z.enum(['dark', 'light']).optional(),
+                  openUrl: z.string().optional(),
+                  statusBar: z.enum(['clean', 'clear']).optional(),
+                })
+                .optional(),
+            }),
+          )
+          .min(1)
+          .max(20),
+        returnSnapshot: z.enum(['none', 'diff', 'full']).optional().default('diff'),
+      },
+    },
+    async (args) => {
+      try {
+        const res = await controller.executeBatch({
+          udid: args.udid,
+          steps: args.steps,
+          returnSnapshot: args.returnSnapshot,
+        });
+        return asText(res.snapshotText ? `${res.summary}\n${res.snapshotText}` : res.summary);
       } catch (err) {
         return asError(err);
       }
@@ -394,21 +462,27 @@ async function main() {
   );
 
   // ---------------------------------------------------------------------------
-  // 8. Screenshot (returns inline image for visual verification + saved path)
+  // 8. Screenshot (fast token-saving downscaled default; fullRes=true for 3x QA)
   // ---------------------------------------------------------------------------
   server.registerTool(
     'ios_screenshot',
     {
       title: 'Capture iOS Screenshot',
-      description: 'Capture a screenshot from the active iOS Simulator or USB iPhone, saved in managed plugin cache and returned inline for multimodal inspection.',
+      description:
+        'Capture screenshot. Defaults to fast ~25KB downscaled JPEG (4-6x fewer vision tokens, <2ms when streaming). Set fullRes=true only for pixel-level QA.',
       inputSchema: {
         udid: z.string().optional(),
         format: z.enum(['jpeg', 'png']).optional().default('jpeg'),
+        fullRes: z.boolean().optional().default(false).describe('Capture full 3x native resolution instead of token-saving fast frame.'),
       },
     },
     async (args) => {
       try {
-        const shot = await controller.takeScreenshot({ udid: args.udid, format: args.format });
+        const shot = await controller.takeScreenshot({
+          udid: args.udid,
+          format: args.format,
+          fullRes: args.fullRes,
+        });
         const resourceUri = `ios-screenshot://${shot.resourceId}`;
         return {
           content: [
@@ -419,7 +493,7 @@ async function main() {
             },
             {
               type: 'text' as const,
-              text: `Captured screenshot (${shot.logicalWidth}x${shot.logicalHeight}pt) -> ${shot.filePath}`,
+              text: `shot ${shot.logicalWidth}x${shot.logicalHeight}pt ${formatBytes(shot.bytes)} (${shot.mode}) -> ${shot.filePath}`,
             },
           ],
           structuredContent: {
@@ -568,7 +642,7 @@ async function main() {
       try {
         const res = await controller.getLogs(args);
         const body = res.lines.length > 0 ? res.lines.join('\n') : '(no matching log lines)';
-        return asText(`Logs from ${res.udid} (${res.lines.length} lines):\n${body}`, res as unknown as Record<string, unknown>);
+        return asText(`Logs (${res.lines.length}):\n${body}`);
       } catch (err) {
         return asError(err);
       }

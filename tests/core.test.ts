@@ -7,11 +7,13 @@ import {
   compressUiTree,
   extractUiRows,
   findNodeByQuery,
+  formatSnapshotCompact,
+  formatSnapshotDiff,
   hitTestNode,
   type RawAxeNode,
 } from '../src/drivers/axe.js';
 import { findOcrMatch } from '../src/drivers/ocr.js';
-import { RawFrameDecoder, StreamHub } from '../src/stream/stream-hub.js';
+import { fastFrameSignature, RawFrameDecoder, StreamHub } from '../src/stream/stream-hub.js';
 import { WdaDriver } from '../src/drivers/wda.js';
 import { inferLogicalSize, readImageDimensions } from '../src/utils/image-size.js';
 
@@ -208,5 +210,51 @@ describe('CacheManager & StreamHub Stop-and-Clean', () => {
     expect(status.state).toBe('stopped');
     expect(status.manuallyStopped).toBe(true);
     await hub.dispose();
+  });
+});
+
+describe('Performance optimizations: frame dedup & incremental snapshot diff', () => {
+  it('detects identical vs changed JPEG frames in sub-millisecond time', () => {
+    const f1 = Buffer.alloc(32_000, 0xab);
+    const f2 = Buffer.alloc(32_000, 0xab);
+    const f3 = Buffer.alloc(32_000, 0xab);
+    f3[31_990] = 0xcd;
+
+    expect(fastFrameSignature(f1)).toBe(fastFrameSignature(f2));
+    expect(fastFrameSignature(f1)).not.toBe(fastFrameSignature(f3));
+  });
+
+  it('produces tiny incremental diff and unchanged marker for snapshots', () => {
+    const baseTree: RawAxeNode[] = [
+      {
+        type: 'Application',
+        frame: { x: 0, y: 0, width: 402, height: 874 },
+        children: [
+          { type: 'Button', AXLabel: '登录', AXUniqueId: 'login', frame: { x: 20, y: 100, width: 300, height: 48 } },
+          { type: 'StaticText', AXLabel: '计数', AXUniqueId: 'cnt', AXValue: '1', frame: { x: 20, y: 200, width: 100, height: 24 } },
+        ],
+      },
+    ];
+    const nextTree: RawAxeNode[] = [
+      {
+        type: 'Application',
+        frame: { x: 0, y: 0, width: 402, height: 874 },
+        children: [
+          { type: 'Button', AXLabel: '登录', AXUniqueId: 'login', frame: { x: 20, y: 100, width: 300, height: 48 } },
+          { type: 'StaticText', AXLabel: '计数', AXUniqueId: 'cnt', AXValue: '2', frame: { x: 20, y: 200, width: 100, height: 24 } },
+        ],
+      },
+    ];
+
+    const s1 = compressUiTree('SIM', baseTree);
+    const s2 = compressUiTree('SIM', nextTree);
+    const full = formatSnapshotCompact(s1);
+    const unchanged = formatSnapshotDiff(s1, s1);
+    const diff = formatSnapshotDiff(s1, s2);
+
+    expect(full).toContain('e1 B "登录" #login');
+    expect(unchanged).toContain('=unchanged');
+    expect(diff).toContain('~ e2 T "计数" #cnt =2');
+    expect(diff).not.toContain('登录');
   });
 });

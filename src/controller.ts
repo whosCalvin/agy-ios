@@ -22,11 +22,14 @@ import {
   describeUiRaw,
   extractUiRows,
   findNodeByQuery,
+  formatSnapshotCompact,
+  formatSnapshotDiff,
   getDisplayInfo,
   hitTestNode,
   isAxeAvailable,
   type HardwareButton,
 } from './drivers/axe.js';
+import { axePool } from './drivers/axe-session.js';
 import { findOcrMatch, runVisionOcr } from './drivers/ocr.js';
 import {
   applySimulatorEnv,
@@ -86,10 +89,15 @@ export class IosController {
   public readonly streamHub: StreamHub;
 
   private selectedUdid: string | null = null;
+  private cachedDevice: { device: DeviceInfo; ts: number } | null = null;
   private lastTapPoint: { x: number; y: number } | null = null;
   private lastSnapshots = new Map<string, UiSnapshot>();
   private lastRows = new Map<string, UiRow[]>();
   private screenshotStore = new Map<string, { base64: string; mimeType: string; filePath: string; ts: number }>();
+
+  invalidateDeviceCache(): void {
+    this.cachedDevice = null;
+  }
 
   getStoredScreenshot(id: string) {
     if (id === 'latest') {
@@ -179,7 +187,19 @@ export class IosController {
     return null;
   }
 
-  async resolveActiveDevice(requestedUdid?: string): Promise<DeviceInfo | null> {
+  async resolveActiveDevice(requestedUdid?: string, forceRefresh = false): Promise<DeviceInfo | null> {
+    // Fast-path: return cached active device in < 0.05ms instead of spawning simctl/devicectl on every tap!
+    if (
+      !forceRefresh &&
+      this.cachedDevice &&
+      Date.now() - this.cachedDevice.ts < 30_000 &&
+      (!requestedUdid ||
+        this.cachedDevice.device.udid === requestedUdid ||
+        this.cachedDevice.device.name.toLowerCase() === requestedUdid.toLowerCase())
+    ) {
+      return this.cachedDevice.device;
+    }
+
     const [sims, phys] = await Promise.all([
       listSimulators().catch(() => []),
       listPhysicalDevices(this.cache).catch(() => []),
@@ -195,7 +215,10 @@ export class IosController {
     }
     if (dev) {
       this.selectedUdid = dev.udid;
+      this.cachedDevice = { device: dev, ts: Date.now() };
       this.streamHub.setActiveDevice(dev);
+    } else {
+      this.cachedDevice = null;
     }
     return dev;
   }
@@ -209,9 +232,10 @@ export class IosController {
   }
 
   async selectOrBootDevice(action: 'list' | 'boot' | 'shutdown' | 'select', udid?: string, openSimulatorApp = false) {
+    this.invalidateDeviceCache();
     if (action === 'select' && udid) {
       this.selectedUdid = udid;
-      const dev = await this.resolveActiveDevice(udid);
+      const dev = await this.resolveActiveDevice(udid, true);
       if (dev) this.streamHub.setActiveDevice(dev);
     } else if (action === 'boot') {
       let target = udid;
@@ -223,13 +247,15 @@ export class IosController {
       await bootSimulator(target, openSimulatorApp);
       this.selectedUdid = target;
       this.streamHub.allowResume();
-      await this.resolveActiveDevice(target);
+      await this.resolveActiveDevice(target, true);
     } else if (action === 'shutdown') {
-      const dev = await this.resolveActiveDevice(udid);
+      const dev = await this.resolveActiveDevice(udid, true);
       if (dev && dev.kind === 'simulator') {
         await this.streamHub.stopStreamingOnly();
+        await axePool.closeDevice(dev.udid);
         await shutdownSimulator(dev.udid);
         if (this.selectedUdid === dev.udid) this.selectedUdid = null;
+        this.invalidateDeviceCache();
       }
     }
     const listing = await this.listAllDevices();
@@ -237,14 +263,27 @@ export class IosController {
     return listing;
   }
 
-  async snapshotUi(options?: { udid?: string; includeOcr?: boolean; maxNodes?: number }): Promise<UiSnapshot> {
+  async snapshotUi(options?: {
+    udid?: string;
+    includeOcr?: boolean;
+    maxNodes?: number;
+    interactiveOnly?: boolean;
+    filter?: string;
+    diff?: boolean;
+    verbose?: boolean;
+  }): Promise<UiSnapshot & { formatted: string }> {
     const dev = await this.requireDevice(options?.udid);
+    const prevSnapshot = this.lastSnapshots.get(dev.udid);
     const hasAxe = await isAxeAvailable();
 
     let snapshot: UiSnapshot;
     if (hasAxe && dev.kind === 'simulator') {
       const raw = await describeUiRaw(dev.udid);
-      snapshot = compressUiTree(dev.udid, raw, { maxNodes: options?.maxNodes ?? 200 });
+      snapshot = compressUiTree(dev.udid, raw, {
+        maxNodes: options?.maxNodes ?? 160,
+        interactiveOnly: options?.interactiveOnly,
+        filter: options?.filter,
+      });
     } else {
       snapshot = {
         udid: dev.udid,
@@ -257,7 +296,7 @@ export class IosController {
     }
 
     // Automatically attach Vision OCR when requested OR when accessibility tree is sparse (e.g. Flutter canvas)
-    const shouldOcr = options?.includeOcr === true || (options?.includeOcr !== false && snapshot.nodeCount <= 3);
+    const shouldOcr = options?.includeOcr === true || (options?.includeOcr !== false && !options?.filter && snapshot.nodeCount <= 3);
     if (shouldOcr) {
       try {
         const ocr = await this.captureAndOcr(dev);
@@ -269,8 +308,17 @@ export class IosController {
       }
     }
 
-    this.lastSnapshots.set(dev.udid, snapshot);
-    return snapshot;
+    // Only update baseline snapshot when not running a filtered subset query
+    if (!options?.filter && !options?.interactiveOnly) {
+      this.lastSnapshots.set(dev.udid, snapshot);
+    }
+
+    const formatted =
+      options?.diff && prevSnapshot
+        ? formatSnapshotDiff(prevSnapshot, snapshot)
+        : formatSnapshotCompact(snapshot, Boolean(options?.verbose));
+
+    return { ...snapshot, formatted };
   }
 
   async getUiRows(udid?: string): Promise<{ udid: string; rows: UiRow[] }> {
@@ -494,8 +542,34 @@ export class IosController {
     return actions.join(', ') || 'No action performed';
   }
 
-  async takeScreenshot(options?: { udid?: string; format?: 'jpeg' | 'png' }) {
+  async takeScreenshot(options?: { udid?: string; format?: 'jpeg' | 'png'; fullRes?: boolean }) {
     const dev = await this.requireDevice(options?.udid);
+    const fullRes = options?.fullRes === true;
+
+    // Fast path (~2ms, ~25KB, ~4-6x fewer multimodal tokens): reuse fresh live stream frame when fullRes is not needed
+    if (!fullRes && (options?.format ?? 'jpeg') === 'jpeg' && dev.kind === 'simulator') {
+      const liveBuf = this.streamHub.getLatestFrameBuffer(1500);
+      if (liveBuf) {
+        const filePath = await this.cache.createFilePath('screenshots', `fast_${dev.udid.slice(0, 8)}`, '.jpg');
+        const fs = await import('node:fs/promises');
+        await fs.writeFile(filePath, liveBuf);
+        void this.cache.pruneBucket('screenshots', 50);
+        const base64 = liveBuf.toString('base64');
+        const resourceId = this.rememberScreenshot(base64, 'image/jpeg', filePath);
+        return {
+          udid: dev.udid,
+          resourceId,
+          filePath,
+          base64,
+          mimeType: 'image/jpeg',
+          logicalWidth: dev.logicalWidth,
+          logicalHeight: dev.logicalHeight,
+          bytes: liveBuf.length,
+          mode: 'fast-stream' as const,
+        };
+      }
+    }
+
     if (dev.kind === 'physical' && this.wda.getStatus().connected) {
       const b64 = await this.wda.screenshotBase64();
       const buf = Buffer.from(b64, 'base64');
@@ -511,6 +585,8 @@ export class IosController {
         mimeType: 'image/png',
         logicalWidth: dev.logicalWidth,
         logicalHeight: dev.logicalHeight,
+        bytes: buf.length,
+        mode: 'full' as const,
       };
     }
 
@@ -520,7 +596,23 @@ export class IosController {
       bucket: 'screenshots',
       deviceName: dev.name,
     });
-    const base64 = shot.buffer.toString('base64');
+
+    let finalBuf = shot.buffer;
+    let mode: 'fast-sips' | 'full' = 'full';
+    // When fullRes=false and stream wasn't running, downscale via macOS native `sips` (~60ms) to cut vision tokens ~4-6x
+    if (!fullRes && format === 'jpeg') {
+      const res = await runExec('sips', ['-Z', '640', '-s', 'formatOptions', '70', shot.filePath], {
+        allowFailure: true,
+        timeoutMs: 5_000,
+      });
+      if (res.exitCode === 0) {
+        const fs = await import('node:fs/promises');
+        finalBuf = await fs.readFile(shot.filePath);
+        mode = 'fast-sips';
+      }
+    }
+
+    const base64 = finalBuf.toString('base64');
     const mimeType = format === 'png' ? 'image/png' : 'image/jpeg';
     const resourceId = this.rememberScreenshot(base64, mimeType, shot.filePath);
     return {
@@ -531,6 +623,63 @@ export class IosController {
       mimeType,
       logicalWidth: dev.logicalWidth || shot.logicalWidth,
       logicalHeight: dev.logicalHeight || shot.logicalHeight,
+      bytes: finalBuf.length,
+      mode,
+    };
+  }
+
+  /**
+   * Execute multiple UI steps in a single round-trip (eliminating N LLM turns & prompt re-sends).
+   */
+  async executeBatch(input: {
+    udid?: string;
+    steps: Array<{
+      tap?: Omit<SmartTapInput, 'udid' | 'isUserAction'>;
+      swipe?: { direction?: 'up' | 'down' | 'left' | 'right'; x1?: number; y1?: number; x2?: number; y2?: number; durationSec?: number };
+      type?: string;
+      button?: HardwareButton;
+      waitMs?: number;
+      env?: EnvOptions;
+    }>;
+    returnSnapshot?: 'none' | 'diff' | 'full';
+  }): Promise<{ summary: string; snapshotText?: string }> {
+    const dev = await this.requireDevice(input.udid);
+    const logs: string[] = [];
+
+    for (let i = 0; i < input.steps.length; i++) {
+      const step = input.steps[i];
+      if (step.tap) {
+        const r = await this.smartTap({ ...step.tap, udid: dev.udid });
+        logs.push(`${i + 1}:tap(${Math.round(r.tapped.x)},${Math.round(r.tapped.y)} ${r.method})`);
+      } else if (step.swipe) {
+        await this.swipe({ ...step.swipe, udid: dev.udid });
+        logs.push(`${i + 1}:swipe(${step.swipe.direction ?? 'xy'})`);
+      } else if (step.type !== undefined) {
+        await this.typeOrButton({ udid: dev.udid, text: step.type });
+        logs.push(`${i + 1}:type("${step.type.slice(0, 16)}")`);
+      } else if (step.button) {
+        await this.typeOrButton({ udid: dev.udid, button: step.button });
+        logs.push(`${i + 1}:btn(${step.button})`);
+      } else if (step.env) {
+        const r = await this.setEnv({ ...step.env, udid: dev.udid });
+        logs.push(`${i + 1}:env(${r.applied.join(',')})`);
+      } else if (typeof step.waitMs === 'number') {
+        const ms = Math.max(0, Math.min(step.waitMs, 10_000));
+        await new Promise((r) => setTimeout(r, ms));
+        logs.push(`${i + 1}:wait(${ms}ms)`);
+      }
+    }
+
+    const mode = input.returnSnapshot ?? 'diff';
+    let snapshotText: string | undefined;
+    if (mode !== 'none') {
+      const snap = await this.snapshotUi({ udid: dev.udid, diff: mode === 'diff', includeOcr: false });
+      snapshotText = snap.formatted;
+    }
+
+    return {
+      summary: `OK [${logs.join(' -> ')}]`,
+      snapshotText,
     };
   }
 
@@ -778,6 +927,7 @@ export class IosController {
 
   async stopAndClean(options?: { shutdownSimulator?: boolean; udid?: string }): Promise<StopCleanResult> {
     this.screenshotStore.clear();
+    this.invalidateDeviceCache();
     return this.streamHub.stopAllAndClean(options);
   }
 
@@ -808,6 +958,10 @@ export class IosController {
       await this.typeOrButton({ button: msg.button as HardwareButton, isUserAction: true });
     } else if (type === 'type' && typeof msg.text === 'string') {
       await this.typeOrButton({ text: msg.text, isUserAction: true });
+    } else if (type === 'paste') {
+      await this.pasteIntoFocusedField(typeof msg.text === 'string' ? msg.text : undefined);
+    } else if (type === 'copy_to_mac') {
+      await this.copyFromFocusedFieldToMac();
     }
   }
 

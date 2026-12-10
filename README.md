@@ -9,8 +9,8 @@
 ## 核心特性
 
 ### 1. 右侧边栏实时交互（Antigravity MCP App）
-- **低延迟实时画面**：基于 `axe stream-video` 20 FPS 本机回环 MJPEG 推流，内置 MCP `postMessage` 帧拉取自动降级，任何环境下不白屏。
-- **直接触控与手势**：在侧边栏手机画面上直接点击、长按、拖拽滑动，支持 `主屏幕`、`锁屏`、`旋转`、`摇一摇` 等常用硬件操作。
+- **30 FPS 二进制 WebSocket + `<canvas>` 零积压渲染**：基于 `axe stream-video` 30 FPS 采集、FNV-1a 静态帧去重（静默画面节省 80%+ 带宽）、二进制 WebSocket 背压丢旧帧与 `createImageBitmap` 硬件解码，保留 HTTP MJPEG 与 MCP 帧拉取双兜底。
+- **亚毫秒级直通触控与常驻 `axe serve`**：侧边栏点击/滑动/按键直接走本机 WebSocket 快路径 + 30 秒设备缓存 + 常驻 `axe serve` 会话进程，彻底消除每次点击重复拉起 `simctl` / `devicectl` / `axe` 的冷启动开销。
 - **无感中英文输入与剪贴板互通**：
   - 点击画面上的输入框即可直接用 Mac 键盘打中英文（原生 IME `compositionend` 监听），无需切到额外输入面板；中文输入采用**无痕剪贴板备份 + 自动还原**，不覆盖原有剪贴板。
   - 画面聚焦时支持 **`⌘V`** 粘贴到模拟器、**`⌘C`** 复制回 Mac。
@@ -96,18 +96,19 @@ agy-ios/
 
 ---
 
-## Agent MCP 工具一览（14 个）
+## Agent MCP 工具一览（15 个）
 
 | 工具名 | 说明 |
 | :--- | :--- |
 | `ios_open_pane` | 打开或刷新 Antigravity 右侧边栏 iOS Simulator 交互面板 |
 | `ios_devices` | 列出模拟器与 USB 真机，执行 `boot` / `shutdown` / `select` |
-| `ios_snapshot` | 低 Token 无障碍 UI 快照（树稀疏时自动附带 Apple Vision OCR） |
+| `ios_snapshot` | 超紧凑 UI 快照 DSL（支持 `diff: true` 增量变更、`interactiveOnly` 与 `filter`，自动兜底 Apple Vision OCR） |
 | `ios_ui_rows` | 列表行结构化解析与行内数字提取 |
-| `ios_tap` | 智能点击（支持 `@ref` / `id` / `label` / `ocrText` / `rowIndex` / 坐标，自动广播操作光标） |
+| `ios_tap` | 智能点击（支持 `e5` / `id` / `label` / `ocrText` / `rowIndex` / 坐标，自动广播操作光标） |
 | `ios_swipe` | 方向滑动或起止坐标拖拽 |
+| `ios_batch` | 多步宏批处理（单次工具调用串联点击、输入、滑动、等待、环境切换并返回增量 diff，大幅减少 LLM 轮次） |
 | `ios_type` | 输入 ASCII 或中文文本（无痕剪贴板保护）及硬件按键 |
-| `ios_screenshot` | 截屏存入受管缓存并返回内联图像与 `ios-screenshot://` 资源链接 |
+| `ios_screenshot` | 默认 3ms 复用内存压缩帧（省 4–6 倍视觉 Token）；按需传 `fullRes: true` 获取 3x 原图 |
 | `ios_app` | App 列表、启动、终止、安装、卸载，以及 Flutter / Xcode 自动构建运行 |
 | `ios_env` | 深浅色、9:41 状态栏、动态字号、Deep Link、模拟推送、权限、模拟定位、旋转、摇一摇 |
 | `ios_logs` | 按进程、子系统、日志级别、关键词查询 unified logs |

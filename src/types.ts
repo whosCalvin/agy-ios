@@ -118,6 +118,14 @@ export interface WdaStatus {
   error?: string;
 }
 
+export interface StreamMetrics {
+  fps: number;
+  avgFrameBytes: number;
+  sentFrames: number;
+  skippedStaticFrames: number;
+  savedBytes: number;
+}
+
 export interface StreamStatus {
   state: 'streaming' | 'idle' | 'stopped' | 'error';
   engine: 'axe-mjpeg' | 'simctl-mjpeg' | 'wda-mjpeg' | 'none';
@@ -131,5 +139,6 @@ export interface StreamStatus {
   logsStreaming: boolean;
   autoSyncClipboard: boolean;
   manuallyStopped: boolean;
+  metrics?: StreamMetrics;
   lastError?: string;
 }

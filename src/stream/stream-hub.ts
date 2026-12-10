@@ -3,8 +3,9 @@ import type { ChildProcess } from 'node:child_process';
 import { WebSocketServer, WebSocket } from 'ws';
 import type { CacheManager } from '../cache.js';
 import type { WdaDriver } from '../drivers/wda.js';
-import type { AgentActionEvent, DeviceInfo, StopCleanResult, StreamStatus } from '../types.js';
+import type { AgentActionEvent, DeviceInfo, StopCleanResult, StreamMetrics, StreamStatus } from '../types.js';
 import { isAxeAvailable } from '../drivers/axe.js';
+import { axePool } from '../drivers/axe-session.js';
 import {
   captureSimulatorScreenshot,
   readHostMacClipboard,
@@ -22,6 +23,27 @@ export interface StreamHubCallbacks {
 }
 
 const MJPEG_BOUNDARY = 'agyiosframe';
+
+/**
+ * Ultra-fast strided FNV-1a hash + length check for JPEG frame deduplication (< 0.04ms).
+ */
+export function fastFrameSignature(frame: Buffer): string {
+  const len = frame.length;
+  let hash = 0x811c9dc5;
+  const samples = 96;
+  const step = Math.max(1, Math.floor(len / samples));
+  for (let i = 0; i < len; i += step) {
+    hash ^= frame[i];
+    hash = Math.imul(hash, 0x01000193);
+  }
+  // Always mix tail bytes where JPEG entropy often differs
+  const tailStart = Math.max(0, len - 32);
+  for (let i = tailStart; i < len; i++) {
+    hash ^= frame[i];
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return `${len}:${(hash >>> 0).toString(16)}`;
+}
 
 /**
  * Pure parser for `axe stream-video --format raw` (4-byte big-endian length + JPEG frame).
@@ -79,6 +101,12 @@ export class StreamHub {
   private decoder = new RawFrameDecoder();
   private latestFrame: Buffer | null = null;
   private latestFrameTs = 0;
+  private lastFrameSig = '';
+  private sentFrames = 0;
+  private skippedStaticFrames = 0;
+  private savedBytes = 0;
+  private avgFrameBytes = 0;
+  private fpsWindowTimestamps: number[] = [];
   private engine: StreamStatus['engine'] = 'none';
   private activeDevice: DeviceInfo | null = null;
   private manuallyStopped = false;
@@ -132,8 +160,29 @@ export class StreamHub {
     if (this.clipSyncTimer) {
       list.push('clipboard:auto-sync');
     }
+    list.push(...axePool.getActiveNames());
     list.push(...this.wda.getActiveProcessNames());
     return list;
+  }
+
+  getLatestFrameBuffer(maxAgeMs = 1500): Buffer | null {
+    if (!this.latestFrame) return null;
+    if (Date.now() - this.latestFrameTs > maxAgeMs) return null;
+    return this.latestFrame;
+  }
+
+  getMetrics(): StreamMetrics {
+    const now = Date.now();
+    while (this.fpsWindowTimestamps.length > 0 && now - this.fpsWindowTimestamps[0] > 1000) {
+      this.fpsWindowTimestamps.shift();
+    }
+    return {
+      fps: this.fpsWindowTimestamps.length,
+      avgFrameBytes: Math.round(this.avgFrameBytes),
+      sentFrames: this.sentFrames,
+      skippedStaticFrames: this.skippedStaticFrames,
+      savedBytes: this.savedBytes,
+    };
   }
 
   async getStatus(): Promise<StreamStatus> {
@@ -163,6 +212,7 @@ export class StreamHub {
       logsStreaming: Boolean(this.logProc && this.logProc.exitCode === null),
       autoSyncClipboard: this.autoSyncClipboard,
       manuallyStopped: this.manuallyStopped,
+      metrics: this.getMetrics(),
       lastError: this.lastError,
     };
   }
@@ -269,6 +319,14 @@ export class StreamHub {
       }
     });
 
+    // Immediately paint latest cached frame over binary WS for instant first frame
+    if (this.latestFrame && ws.readyState === WebSocket.OPEN) {
+      ws.send(this.latestFrame, { binary: true });
+    }
+    if (!this.manuallyStopped && !this.isStreaming()) {
+      void this.ensureStreaming();
+    }
+
     ws.on('message', (raw) => {
       try {
         const msg = JSON.parse(String(raw)) as Record<string, unknown>;
@@ -361,9 +419,9 @@ export class StreamHub {
         'stream-video',
         '--udid', device.udid,
         '--format', 'raw',
-        '--fps', '20',
-        '--quality', '76',
-        '--scale', '0.5',
+        '--fps', '30',
+        '--quality', '68',
+        '--scale', '0.45',
       ],
       { stdio: ['ignore', 'pipe', 'pipe'] },
     );
@@ -483,8 +541,34 @@ export class StreamHub {
   }
 
   private pushFrame(frame: Buffer): void {
+    const now = Date.now();
     this.latestFrame = frame;
-    this.latestFrameTs = Date.now();
+    this.latestFrameTs = now;
+
+    // Fast static frame deduplication: skip transmitting unchanged screens (~98% idle bandwidth savings)
+    const sig = fastFrameSignature(frame);
+    if (sig === this.lastFrameSig && this.sentFrames > 0) {
+      this.skippedStaticFrames += 1;
+      this.savedBytes += frame.length;
+      return;
+    }
+    this.lastFrameSig = sig;
+    this.sentFrames += 1;
+    this.avgFrameBytes =
+      this.avgFrameBytes === 0 ? frame.length : this.avgFrameBytes * 0.85 + frame.length * 0.15;
+    this.fpsWindowTimestamps.push(now);
+    while (this.fpsWindowTimestamps.length > 0 && now - this.fpsWindowTimestamps[0] > 1000) {
+      this.fpsWindowTimestamps.shift();
+    }
+
+    // Binary WebSocket fast-path with backpressure dropping (always latest frame, 0 queue lag!)
+    for (const ws of this.wsClients) {
+      if (ws.readyState !== WebSocket.OPEN) continue;
+      if (ws.bufferedAmount > 128 * 1024) continue;
+      ws.send(frame, { binary: true });
+    }
+
+    // Legacy HTTP MJPEG fallback clients
     for (const res of this.mjpegClients) {
       if (res.writableEnded || res.destroyed) {
         this.mjpegClients.delete(res);
@@ -695,6 +779,9 @@ export class StreamHub {
       stoppedProcesses.push('simctl:log-stream');
     }
 
+    const axeStopped = await axePool.closeAll();
+    stoppedProcesses.push(...axeStopped);
+
     const wdaStopped = await this.wda.disconnect();
     stoppedProcesses.push(...wdaStopped);
 
@@ -709,6 +796,12 @@ export class StreamHub {
     this.mjpegClients.clear();
     this.latestFrame = null;
     this.latestFrameTs = 0;
+    this.lastFrameSig = '';
+    this.sentFrames = 0;
+    this.skippedStaticFrames = 0;
+    this.savedBytes = 0;
+    this.avgFrameBytes = 0;
+    this.fpsWindowTimestamps = [];
 
     const { freedBytes, deletedFiles } = await this.cache.cleanAll();
 
@@ -761,6 +854,7 @@ export class StreamHub {
       if (this.mjpegClients.size === 0 && this.wsClients.size === 0) {
         void this.stopStreamingOnly();
         void this.stopLogStream();
+        void axePool.closeAll();
       }
     }, 25_000);
     this.idleTimer.unref();

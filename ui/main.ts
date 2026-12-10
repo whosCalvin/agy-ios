@@ -35,6 +35,7 @@ interface StreamStatus {
   logsStreaming: boolean;
   autoSyncClipboard: boolean;
   manuallyStopped: boolean;
+  metrics?: { fps: number; avgFrameBytes: number; sentFrames: number; skippedStaticFrames: number; savedBytes: number };
   lastError?: string;
 }
 
@@ -81,6 +82,8 @@ const elToast = $<HTMLDivElement>('toast');
 const elStageWrap = $<HTMLElement>('stage-wrap');
 const elPhoneFrame = $<HTMLDivElement>('phone-frame');
 const elScreenBox = $<HTMLDivElement>('screen-box');
+const elLiveCanvas = $<HTMLCanvasElement>('live-canvas');
+const canvasCtx = elLiveCanvas.getContext('2d', { alpha: false, desynchronized: true });
 const elLiveImg = $<HTMLImageElement>('live-img');
 const elCursorLayer = document.getElementById('cursor-layer') as unknown as SVGSVGElement;
 const elImeProxy = $<HTMLInputElement>('ime-proxy');
@@ -164,6 +167,10 @@ let allDevices: { simulators: DeviceInfo[]; physical: DeviceInfo[]; activeUdid: 
   activeUdid: null,
 };
 let ws: WebSocket | null = null;
+let pendingFrameBlob: Blob | null = null;
+let decodingFrame = false;
+let receivedBinaryFrame = false;
+let binaryFallbackTimer: number | null = null;
 let fallbackPollTimer: number | null = null;
 let statusPollTimer: number | null = null;
 let useMcpFrameFallback = false;
@@ -246,13 +253,22 @@ function applyFrameStyle(next: FrameStyle) {
 function setIdleState(mode: 'stopped' | 'no-device' | 'connecting' | 'live', detail?: string) {
   if (mode === 'live') {
     elIdleOverlay.classList.add('hidden');
-    elLiveImg.classList.remove('hidden');
+    if (receivedBinaryFrame) {
+      elLiveCanvas.classList.remove('hidden');
+      elLiveImg.classList.add('hidden');
+    } else {
+      elLiveImg.classList.remove('hidden');
+      elLiveCanvas.classList.add('hidden');
+    }
     return;
   }
 
   elIdleOverlay.classList.remove('hidden');
+  elLiveCanvas.classList.add('hidden');
   elLiveImg.classList.add('hidden');
   elLiveImg.removeAttribute('src');
+  receivedBinaryFrame = false;
+  pendingFrameBlob = null;
 
   if (mode === 'stopped') {
     elIdleIcon.innerHTML = ICON_POWER;
@@ -306,6 +322,58 @@ function startFallbackPolling() {
   fallbackPollTimer = window.setInterval(() => void tick(), 350);
 }
 
+/**
+ * Hardware-accelerated binary frame decoder with automatic stale-frame dropping (always 1-frame latency).
+ */
+async function pumpCanvasFrames() {
+  if (decodingFrame) return;
+  decodingFrame = true;
+  try {
+    while (pendingFrameBlob) {
+      const blob = pendingFrameBlob;
+      pendingFrameBlob = null;
+      if (currentStatus?.manuallyStopped) break;
+      const bitmap = await createImageBitmap(blob);
+      if (canvasCtx) {
+        if (elLiveCanvas.width !== bitmap.width || elLiveCanvas.height !== bitmap.height) {
+          elLiveCanvas.width = bitmap.width;
+          elLiveCanvas.height = bitmap.height;
+        }
+        canvasCtx.drawImage(bitmap, 0, 0);
+      }
+      bitmap.close();
+      if (!receivedBinaryFrame) {
+        receivedBinaryFrame = true;
+        if (binaryFallbackTimer !== null) {
+          window.clearTimeout(binaryFallbackTimer);
+          binaryFallbackTimer = null;
+        }
+        stopFallbackPolling();
+        setIdleState('live');
+      }
+    }
+  } catch {
+    // ignore corrupt frame
+  } finally {
+    decodingFrame = false;
+    if (pendingFrameBlob) {
+      void pumpCanvasFrames();
+    }
+  }
+}
+
+/**
+ * Sub-millisecond loopback WebSocket input fast-path (bypasses MCP JSON-RPC round-trip),
+ * with transparent MCP tool fallback when WS is unavailable.
+ */
+function sendFastInput(wsPayload: Record<string, unknown>, mcpFallbackArgs: Record<string, unknown>) {
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify(wsPayload));
+    return;
+  }
+  void app.callServerTool({ name: 'ios_app_touch', arguments: mcpFallbackArgs }).catch(() => undefined);
+}
+
 function connectStream(status: StreamStatus) {
   if (status.manuallyStopped) {
     stopFallbackPolling();
@@ -326,7 +394,13 @@ function connectStream(status: StreamStatus) {
   if (status.wsOrigin && (!ws || ws.readyState === WebSocket.CLOSED || ws.readyState === WebSocket.CLOSING)) {
     try {
       ws = new WebSocket(`${status.wsOrigin}/ws`);
+      ws.binaryType = 'blob';
       ws.onmessage = (ev) => {
+        if (ev.data instanceof Blob) {
+          pendingFrameBlob = ev.data;
+          void pumpCanvasFrames();
+          return;
+        }
         try {
           const msg = JSON.parse(String(ev.data)) as { type: string; data: unknown };
           if (msg.type === 'status') {
@@ -343,31 +417,31 @@ function connectStream(status: StreamStatus) {
           // ignore
         }
       };
+      ws.onerror = () => {
+        if (!currentStatus?.manuallyStopped && !receivedBinaryFrame) {
+          startFallbackPolling();
+        }
+      };
     } catch {
       ws = null;
     }
   }
 
-  if (useMcpFrameFallback) {
-    startFallbackPolling();
-    return;
-  }
-
-  if (status.streamUrl) {
-    const cacheBustUrl = `${status.streamUrl}?t=${Date.now()}`;
-    if (!elLiveImg.src || !elLiveImg.src.startsWith(status.streamUrl)) {
-      elLiveImg.onload = () => {
-        setIdleState('live');
-      };
+  // Give binary WS 2.5s to deliver first frame; otherwise fallback to HTTP MJPEG / MCP frame polling
+  if (!receivedBinaryFrame && binaryFallbackTimer === null) {
+    binaryFallbackTimer = window.setTimeout(() => {
+      binaryFallbackTimer = null;
+      if (receivedBinaryFrame || currentStatus?.manuallyStopped) return;
+      if (useMcpFrameFallback || !status.streamUrl) {
+        startFallbackPolling();
+        return;
+      }
+      elLiveImg.onload = () => setIdleState('live');
       elLiveImg.onerror = () => {
-        if (!currentStatus?.manuallyStopped) {
-          startFallbackPolling();
-        }
+        if (!currentStatus?.manuallyStopped) startFallbackPolling();
       };
-      elLiveImg.src = cacheBustUrl;
-    }
-  } else {
-    startFallbackPolling();
+      elLiveImg.src = `${status.streamUrl}?t=${Date.now()}`;
+    }, 2500);
   }
 }
 
@@ -668,18 +742,19 @@ elScreenBox.addEventListener('pointerup', async (ev) => {
 
   if (dist < 14) {
     renderAgentCursor({ id: 'u', kind: 'tap', x: end.x, y: end.y, method: 'user', ts: Date.now() });
-    await app.callServerTool({ name: 'ios_app_touch', arguments: { kind: 'tap', x: end.x, y: end.y } }).catch(() => undefined);
+    sendFastInput(
+      { type: 'touch_tap', x: end.x, y: end.y },
+      { kind: 'tap', x: end.x, y: end.y },
+    );
     // Focus hidden IME proxy so user can immediately type Chinese/English or press Cmd+V/C on the phone screen
     elImeProxy.focus({ preventScroll: true });
   } else {
-    const durSec = Math.max(0.15, Math.min(1.5, (Date.now() - start.ts) / 1000));
+    const durSec = Math.max(0.12, Math.min(1.2, (Date.now() - start.ts) / 1000));
     renderAgentCursor({ id: 'u', kind: 'swipe', x: start.x, y: start.y, x2: end.x, y2: end.y, method: 'user', ts: Date.now() });
-    await app
-      .callServerTool({
-        name: 'ios_app_touch',
-        arguments: { kind: 'swipe', x: start.x, y: start.y, x2: end.x, y2: end.y, durationSec: durSec },
-      })
-      .catch(() => undefined);
+    sendFastInput(
+      { type: 'touch_swipe', x1: start.x, y1: start.y, x2: end.x, y2: end.y, durationSec: durSec },
+      { kind: 'swipe', x: start.x, y: start.y, x2: end.x, y2: end.y, durationSec: durSec },
+    );
   }
 });
 
@@ -819,10 +894,10 @@ elBtnAttachShot.addEventListener('click', async () => {
 });
 
 elBtnHome.addEventListener('click', () => {
-  void app.callServerTool({ name: 'ios_app_touch', arguments: { kind: 'button', button: 'home' } });
+  sendFastInput({ type: 'button', button: 'home' }, { kind: 'button', button: 'home' });
 });
 elBtnLock.addEventListener('click', () => {
-  void app.callServerTool({ name: 'ios_app_touch', arguments: { kind: 'button', button: 'lock' } });
+  sendFastInput({ type: 'button', button: 'lock' }, { kind: 'button', button: 'lock' });
 });
 elBtnRotate.addEventListener('click', () => void doRotate('right'));
 elBtnRotateLeft.addEventListener('click', () => void doRotate('left'));
@@ -852,9 +927,7 @@ function flushAsciiBuffer() {
   const pending = asciiBuffer;
   asciiBuffer = '';
   if (!pending) return;
-  void app.callServerTool({ name: 'ios_app_touch', arguments: { kind: 'type', text: pending } }).catch((err) => {
-    showToast(`输入失败: ${String(err)}`, 'error');
-  });
+  sendFastInput({ type: 'type', text: pending }, { kind: 'type', text: pending });
 }
 
 elImeProxy.addEventListener('focus', () => {
@@ -953,11 +1026,11 @@ elImeProxy.addEventListener('keydown', (ev) => {
   if (ev.key === 'Enter') {
     ev.preventDefault();
     flushAsciiBuffer();
-    void app.callServerTool({ name: 'ios_app_touch', arguments: { kind: 'button', button: 'enter' } });
+    sendFastInput({ type: 'button', button: 'enter' }, { kind: 'button', button: 'enter' });
   } else if (ev.key === 'Backspace') {
     ev.preventDefault();
     flushAsciiBuffer();
-    void app.callServerTool({ name: 'ios_app_touch', arguments: { kind: 'button', button: 'delete' } });
+    sendFastInput({ type: 'button', button: 'delete' }, { kind: 'button', button: 'delete' });
   }
 });
 
