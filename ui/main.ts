@@ -180,9 +180,50 @@ let pendingSelectedUdid: string | null = null;
 let lastStopMessage: string | null = null;
 let uiStateEpoch = 0;
 let stoppingInProgress = false;
+let hasHydratedFromServer = false;
 let logRenderScheduled = false;
 let toastTimer: number | null = null;
 let logBuffer: string[] = [];
+
+/**
+ * Unified MCP tool caller that ALWAYS inspects `res.isError` (MCP SDK resolves Promises even on tool errors!).
+ */
+async function callToolChecked(name: string, args: Record<string, unknown> = {}) {
+  const res = await app.callServerTool({ name, arguments: args });
+  if (res.isError) {
+    const txt = res.content?.find((c) => c.type === 'text') as { text?: string } | undefined;
+    const msg = (txt?.text || `Tool ${name} failed`).replace(/^Error:\s*/i, '');
+    throw new Error(msg);
+  }
+  return res;
+}
+
+const DEVICE_LIVE_CONTROLS: HTMLButtonElement[] = [
+  elBtnAttachShot,
+  elBtnPick,
+  elBtnHome,
+  elBtnLock,
+  elBtnRotate,
+  elBtnShake,
+  elBtnAppearanceLight,
+  elBtnAppearanceDark,
+  elBtnSbClean,
+  elBtnSbClear,
+  elBtnApplyFont,
+  elBtnOpenUrl,
+  elBtnSendPush,
+  elBtnRotateLeft,
+  elBtnRotateRight,
+];
+
+function syncLiveControls(isLive: boolean) {
+  for (const btn of DEVICE_LIVE_CONTROLS) {
+    btn.disabled = !isLive;
+  }
+  if (!isLive && pickMode) {
+    setPickMode(false);
+  }
+}
 
 type SizeMode = 'fit' | 's' | 'm' | 'l' | 'zoom';
 type FrameStyle = 'shell' | 'bezel' | 'none';
@@ -269,6 +310,7 @@ function setIdleState(mode: 'stopped' | 'stopping' | 'no-device' | 'connecting' 
   if (mode === 'live') {
     elStatusDot.className = 'status-dot streaming';
     elIdleOverlay.classList.add('hidden');
+    syncLiveControls(true);
     if (receivedBinaryFrame) {
       elLiveCanvas.classList.remove('hidden');
       elLiveImg.classList.add('hidden');
@@ -279,10 +321,12 @@ function setIdleState(mode: 'stopped' | 'stopping' | 'no-device' | 'connecting' 
     return;
   }
 
+  syncLiveControls(false);
   elIdleOverlay.classList.remove('hidden');
   elLiveCanvas.classList.add('hidden');
   elLiveImg.classList.add('hidden');
   elLiveImg.removeAttribute('src');
+  elKbPill.classList.add('hidden');
   receivedBinaryFrame = false;
   pendingFrameBlob = null;
 
@@ -348,10 +392,12 @@ function startFallbackPolling() {
   useMcpFrameFallback = true;
   let busy = false;
   const tick = async () => {
-    if (busy || currentStatus?.manuallyStopped) return;
+    if (busy || stoppingInProgress || currentStatus?.manuallyStopped) return;
+    const epoch = uiStateEpoch;
     busy = true;
     try {
       const res = await app.callServerTool({ name: 'ios_app_frame', arguments: {} });
+      if (epoch !== uiStateEpoch || stoppingInProgress || currentStatus?.manuallyStopped) return;
       const sc = res.structuredContent as { frame?: { base64: string; mimeType: string } | null } | undefined;
       if (sc?.frame?.base64) {
         elLiveImg.src = `data:${sc.frame.mimeType};base64,${sc.frame.base64}`;
@@ -377,8 +423,14 @@ async function pumpCanvasFrames() {
     while (pendingFrameBlob) {
       const blob = pendingFrameBlob;
       pendingFrameBlob = null;
-      if (currentStatus?.manuallyStopped) break;
+      const epoch = uiStateEpoch;
+      if (stoppingInProgress || currentStatus?.manuallyStopped) break;
       const bitmap = await createImageBitmap(blob);
+      // Re-check epoch AFTER async decode so a late frame never flips a stopped UI back to green/live!
+      if (epoch !== uiStateEpoch || stoppingInProgress || currentStatus?.manuallyStopped) {
+        bitmap.close();
+        break;
+      }
       if (canvasCtx) {
         if (elLiveCanvas.width !== bitmap.width || elLiveCanvas.height !== bitmap.height) {
           elLiveCanvas.width = bitmap.width;
@@ -401,7 +453,7 @@ async function pumpCanvasFrames() {
     // ignore corrupt frame
   } finally {
     decodingFrame = false;
-    if (pendingFrameBlob) {
+    if (pendingFrameBlob && !stoppingInProgress && !currentStatus?.manuallyStopped) {
       void pumpCanvasFrames();
     }
   }
@@ -445,6 +497,10 @@ function connectStream(status: StreamStatus) {
           if (ev.data instanceof Blob) return;
         }
         if (ev.data instanceof Blob) {
+          // Ignore frames if user explicitly selected a different (shutdown) device in dropdown
+          if (pendingSelectedUdid && currentStatus?.activeDevice && pendingSelectedUdid !== currentStatus.activeDevice.udid) {
+            return;
+          }
           pendingFrameBlob = ev.data;
           void pumpCanvasFrames();
           return;
@@ -665,22 +721,27 @@ function renderLogs() {
   elLogOutput.scrollTop = elLogOutput.scrollHeight;
 }
 
-async function refreshStatus() {
+async function refreshStatus(manual = false) {
   const epoch = uiStateEpoch;
+  if (manual) elBtnRefresh.classList.add('spinning');
   try {
-    const res = await app.callServerTool({ name: 'ios_app_status', arguments: {} });
+    const res = await callToolChecked('ios_app_status', {});
     // Drop stale response if user clicked Stop / Start / Switch while this request was in flight
     if (epoch !== uiStateEpoch || stoppingInProgress) return;
+    hasHydratedFromServer = true;
     const sc = res.structuredContent as {
       status?: StreamStatus;
       devices?: { simulators: DeviceInfo[]; physical: DeviceInfo[]; activeUdid: string | null };
     } | undefined;
     if (sc?.devices) applyDevices(sc.devices);
     if (sc?.status) applyStatus(sc.status, true);
+    if (manual) showToast('设备与连接状态已刷新', 'info', 1800);
   } catch (err) {
     if (epoch === uiStateEpoch) {
       showToast(`刷新失败: ${String(err)}`, 'error');
     }
+  } finally {
+    if (manual) elBtnRefresh.classList.remove('spinning');
   }
 }
 
@@ -690,7 +751,12 @@ async function performStopAndClean(shutdownSimulator: boolean) {
   stoppingInProgress = true;
   elBtnStopClean.disabled = true;
 
-  // Instant optimistic UI update (< 16ms): kill local stream display, turn dot grey/amber, clear running badges immediately!
+  // Remember currently viewed device so the dropdown stays on the same iPhone instead of jumping unexpectedly
+  if (!pendingSelectedUdid && currentStatus?.activeDevice?.udid) {
+    pendingSelectedUdid = currentStatus.activeDevice.udid;
+  }
+
+  // Instant optimistic UI update (< 16ms): kill local stream display, turn dot amber, clear running badges immediately!
   stopFallbackPolling();
   if (currentStatus) {
     currentStatus = { ...currentStatus, state: 'stopped', manuallyStopped: true, activeProcesses: [] };
@@ -707,10 +773,7 @@ async function performStopAndClean(shutdownSimulator: boolean) {
   }
 
   try {
-    const res = await app.callServerTool({
-      name: 'ios_stop_and_clean',
-      arguments: { shutdownSimulator },
-    });
+    const res = await callToolChecked('ios_stop_and_clean', { shutdownSimulator });
     if (myEpoch !== uiStateEpoch) return;
     const sc = res.structuredContent as (StopCleanResult & {
       status?: StreamStatus;
@@ -737,17 +800,21 @@ async function performStopAndClean(shutdownSimulator: boolean) {
 }
 
 async function doRotate(direction: 'left' | 'right') {
+  elBtnRotate.disabled = true;
+  elBtnRotateLeft.disabled = true;
+  elBtnRotateRight.disabled = true;
+  showToast(direction === 'left' ? '正在向左旋转 90°…' : '正在向右旋转 90°…', 'info', 2000);
   try {
-    const res = await app.callServerTool({ name: 'ios_app_touch', arguments: { kind: 'rotate', direction } });
-    if (res.isError) {
-      const txt = res.content?.find((c) => c.type === 'text') as { text?: string } | undefined;
-      showToast(txt?.text || '旋转失败（标准模拟器需在系统设置授予辅助功能权限）', 'error', 5000);
-    } else {
-      showToast(direction === 'left' ? '已向左旋转 90°' : '已向右旋转 90°', 'success', 2000);
-      await refreshStatus();
-    }
+    await callToolChecked('ios_app_touch', { kind: 'rotate', direction });
+    showToast(direction === 'left' ? '已向左旋转 90°' : '已向右旋转 90°', 'success', 2000);
+    await refreshStatus();
   } catch (err) {
-    showToast(`旋转失败: ${String(err)}`, 'error');
+    showToast(String(err), 'error', 5500);
+  } finally {
+    const isLive = elIdleOverlay.classList.contains('hidden');
+    elBtnRotate.disabled = !isLive;
+    elBtnRotateLeft.disabled = !isLive;
+    elBtnRotateRight.disabled = !isLive;
   }
 }
 
@@ -787,10 +854,7 @@ elScreenBox.addEventListener('pointerup', async (ev) => {
     setPickMode(false);
     showToast('正在识别点击位置的组件并附带到对话框…', 'info', 2500);
     try {
-      const res = await app.callServerTool({
-        name: 'ios_app_pick_element',
-        arguments: { x: end.x, y: end.y },
-      });
+      const res = await callToolChecked('ios_app_pick_element', { x: end.x, y: end.y });
       const sc = res.structuredContent as {
         x: number;
         y: number;
@@ -917,16 +981,16 @@ async function startOrConnectSelectedDevice() {
   try {
     if (chosen && chosen.kind === 'simulator' && chosen.state !== 'Booted') {
       setIdleState('connecting', `正在启动 ${chosen.name}，首次启动约需 5~15 秒…`);
-      await app.callServerTool({ name: 'ios_devices', arguments: { action: 'boot', udid: chosen.udid } });
+      await callToolChecked('ios_devices', { action: 'boot', udid: chosen.udid });
     } else if (!chosen) {
       setIdleState('connecting', '正在启动默认 iPhone 模拟器…');
-      await app.callServerTool({ name: 'ios_devices', arguments: { action: 'boot' } });
+      await callToolChecked('ios_devices', { action: 'boot' });
     } else {
       setIdleState('connecting', `正在连接 ${chosen.name}…`);
-      await app.callServerTool({ name: 'ios_devices', arguments: { action: 'select', udid: chosen.udid } });
+      await callToolChecked('ios_devices', { action: 'select', udid: chosen.udid });
     }
     if (myEpoch !== uiStateEpoch) return;
-    const res = await app.callServerTool({ name: 'ios_app_resume', arguments: { udid: chosen?.udid } });
+    const res = await callToolChecked('ios_app_resume', { udid: chosen?.udid });
     if (myEpoch !== uiStateEpoch) return;
     const sc = res.structuredContent as { status?: StreamStatus } | undefined;
     if (sc?.status) applyStatus(sc.status, true);
@@ -942,17 +1006,19 @@ async function startOrConnectSelectedDevice() {
 elBtnResume.addEventListener('click', () => void startOrConnectSelectedDevice());
 elBtnBootSim.addEventListener('click', () => void startOrConnectSelectedDevice());
 
-elBtnRefresh.addEventListener('click', () => void refreshStatus());
+elBtnRefresh.addEventListener('click', () => void refreshStatus(true));
 
 elDeviceSelect.addEventListener('change', async () => {
   const udid = elDeviceSelect.value;
   if (!udid) return;
+  const myEpoch = ++uiStateEpoch;
   pendingSelectedUdid = udid;
   const chosen = [...allDevices.simulators, ...allDevices.physical].find((d) => d.udid === udid);
   const isChosenRunning = chosen ? (chosen.state === 'Booted' || chosen.state === 'Connected') : false;
 
   // Never stealth-boot or auto-resume when panel was manually closed OR when selecting a shutdown simulator!
   if (currentStatus?.manuallyStopped || !isChosenRunning) {
+    stopFallbackPolling();
     setIdleState(currentStatus?.manuallyStopped ? 'stopped' : 'no-device');
     if (chosen) {
       showToast(`已选中 ${chosen.name}（未自动启动，点击画面中的启动按钮才会运行）`, 'info', 3000);
@@ -963,11 +1029,16 @@ elDeviceSelect.addEventListener('change', async () => {
   // Only hot-switch live stream when ALREADY actively streaming and switching to another running device
   try {
     receivedBinaryFrame = false;
-    await app.callServerTool({ name: 'ios_devices', arguments: { action: 'select', udid } });
-    await app.callServerTool({ name: 'ios_app_resume', arguments: { udid } });
+    setIdleState('connecting', `正在切换到 ${chosen?.name ?? '目标设备'}…`);
+    await callToolChecked('ios_devices', { action: 'select', udid });
+    if (myEpoch !== uiStateEpoch) return;
+    await callToolChecked('ios_app_resume', { udid });
+    if (myEpoch !== uiStateEpoch) return;
     await refreshStatus();
   } catch (err) {
-    showToast(`切换设备失败: ${String(err)}`, 'error');
+    if (myEpoch === uiStateEpoch) {
+      showToast(`切换设备失败: ${String(err)}`, 'error');
+    }
   }
 });
 
@@ -981,8 +1052,9 @@ elBtnPickCancel.addEventListener('click', (e) => {
 });
 
 elBtnAttachShot.addEventListener('click', async () => {
+  elBtnAttachShot.disabled = true;
   try {
-    const res = await app.callServerTool({ name: 'ios_screenshot', arguments: { format: 'jpeg' } });
+    const res = await callToolChecked('ios_screenshot', { format: 'jpeg' });
     const sc = res.structuredContent as {
       resourceId?: string;
       resourceUri?: string;
@@ -1016,6 +1088,8 @@ elBtnAttachShot.addEventListener('click', async () => {
     await refreshStatus();
   } catch (err) {
     showToast(`截屏失败: ${String(err)}`, 'error');
+  } finally {
+    elBtnAttachShot.disabled = !elIdleOverlay.classList.contains('hidden');
   }
 });
 
@@ -1029,11 +1103,14 @@ elBtnRotate.addEventListener('click', () => void doRotate('right'));
 elBtnRotateLeft.addEventListener('click', () => void doRotate('left'));
 elBtnRotateRight.addEventListener('click', () => void doRotate('right'));
 elBtnShake.addEventListener('click', async () => {
+  elBtnShake.disabled = true;
   try {
-    await app.callServerTool({ name: 'ios_app_touch', arguments: { kind: 'shake' } });
+    await callToolChecked('ios_app_touch', { kind: 'shake' });
     showToast('已触发摇一摇手势', 'success', 2000);
   } catch (err) {
     showToast(`摇一摇失败: ${String(err)}`, 'error');
+  } finally {
+    elBtnShake.disabled = !elIdleOverlay.classList.contains('hidden');
   }
 });
 
@@ -1077,7 +1154,7 @@ elImeProxy.addEventListener('compositionend', (ev) => {
   elImeProxy.value = '';
   if (!committed) return;
   showToast(`正在输入「${committed.slice(0, 16)}」…`, 'info', 1400);
-  void app.callServerTool({ name: 'ios_app_touch', arguments: { kind: 'type', text: committed } }).catch((err) => {
+  void callToolChecked('ios_app_touch', { kind: 'type', text: committed }).catch((err) => {
     showToast(`中文输入失败: ${String(err)}`, 'error');
   });
 });
@@ -1090,7 +1167,7 @@ elImeProxy.addEventListener('input', () => {
   // Non-ASCII direct input (e.g. macOS emoji picker or direct CJK paste) goes immediately
   if (!/^[\x20-\x7E]+$/.test(val)) {
     flushAsciiBuffer();
-    void app.callServerTool({ name: 'ios_app_touch', arguments: { kind: 'type', text: val } }).catch((err) => {
+    void callToolChecked('ios_app_touch', { kind: 'type', text: val }).catch((err) => {
       showToast(`输入失败: ${String(err)}`, 'error');
     });
     return;
@@ -1107,11 +1184,10 @@ elImeProxy.addEventListener('paste', (ev) => {
   const pasted = ev.clipboardData?.getData('text/plain');
   elImeProxy.value = '';
   showToast('正在粘贴到模拟器…', 'info', 1400);
-  void app
-    .callServerTool({
-      name: 'ios_app_touch',
-      arguments: pasted !== undefined && pasted.length > 0 ? { kind: 'paste', text: pasted } : { kind: 'paste' },
-    })
+  void callToolChecked(
+    'ios_app_touch',
+    pasted !== undefined && pasted.length > 0 ? { kind: 'paste', text: pasted } : { kind: 'paste' },
+  )
     .then(() => showToast('已粘贴到模拟器输入框', 'success', 1800))
     .catch((err) => showToast(`粘贴失败: ${String(err)}`, 'error'));
 });
@@ -1126,8 +1202,7 @@ elImeProxy.addEventListener('keydown', (ev) => {
 
   if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === 'c') {
     ev.preventDefault();
-    void app
-      .callServerTool({ name: 'ios_app_touch', arguments: { kind: 'copy_to_mac' } })
+    void callToolChecked('ios_app_touch', { kind: 'copy_to_mac' })
       .then((res) => {
         const sc = res.structuredContent as { text?: string } | undefined;
         showToast(`已复制模拟器内容到 Mac 剪贴板（${sc?.text?.length ?? 0} 字符）`, 'success', 2400);
@@ -1141,8 +1216,7 @@ elImeProxy.addEventListener('keydown', (ev) => {
     window.setTimeout(() => {
       if (Date.now() - pasteHandledAt < 180) return;
       flushAsciiBuffer();
-      void app
-        .callServerTool({ name: 'ios_app_touch', arguments: { kind: 'paste' } })
+      void callToolChecked('ios_app_touch', { kind: 'paste' })
         .then(() => showToast('已将 Mac 剪贴板粘贴到模拟器', 'success', 1800))
         .catch((err) => showToast(`粘贴失败: ${String(err)}`, 'error'));
     }, 60);
@@ -1161,91 +1235,82 @@ elImeProxy.addEventListener('keydown', (ev) => {
 });
 
 // ---------------------------------------------------------------------------
-// Auto-Sync Clipboard Toggle
+// Auto-Sync Clipboard Toggle (Optimistic + Rollback)
 // ---------------------------------------------------------------------------
-elBtnAutosyncOn.addEventListener('click', async () => {
+async function setAutoSyncOptimistic(enabled: boolean) {
+  const prev = elBtnAutosyncOn.classList.contains('active');
+  elBtnAutosyncOn.classList.toggle('active', enabled);
+  elBtnAutosyncOff.classList.toggle('active', !enabled);
   try {
-    await app.callServerTool({ name: 'ios_app_touch', arguments: { kind: 'clipboard_auto_sync', enabled: true } });
-    elBtnAutosyncOn.classList.add('active');
-    elBtnAutosyncOff.classList.remove('active');
-    showToast('已开启 Mac 与模拟器剪贴板自动双向同步', 'success', 2500);
+    await callToolChecked('ios_app_touch', { kind: 'clipboard_auto_sync', enabled });
+    showToast(enabled ? '已开启 Mac 与模拟器剪贴板自动双向同步' : '已关闭剪贴板自动同步', enabled ? 'success' : 'info', 2200);
   } catch (err) {
-    showToast(`开启失败: ${String(err)}`, 'error');
-  }
-});
-elBtnAutosyncOff.addEventListener('click', async () => {
-  try {
-    await app.callServerTool({ name: 'ios_app_touch', arguments: { kind: 'clipboard_auto_sync', enabled: false } });
-    elBtnAutosyncOff.classList.add('active');
-    elBtnAutosyncOn.classList.remove('active');
-    showToast('已关闭剪贴板自动同步', 'info', 2000);
-  } catch (err) {
-    showToast(`关闭失败: ${String(err)}`, 'error');
-  }
-});
-
-// ---------------------------------------------------------------------------
-// Drawer 2: Appearance & Environment
-// ---------------------------------------------------------------------------
-elBtnAppearanceLight.addEventListener('click', async () => {
-  try {
-    await app.callServerTool({ name: 'ios_env', arguments: { appearance: 'light' } });
-    elBtnAppearanceLight.classList.add('active');
-    elBtnAppearanceDark.classList.remove('active');
-    showToast('已切换为浅色外观', 'success', 2000);
-  } catch (err) {
-    showToast(`切换失败: ${String(err)}`, 'error');
-  }
-});
-elBtnAppearanceDark.addEventListener('click', async () => {
-  try {
-    await app.callServerTool({ name: 'ios_env', arguments: { appearance: 'dark' } });
-    elBtnAppearanceDark.classList.add('active');
-    elBtnAppearanceLight.classList.remove('active');
-    showToast('已切换为深色外观', 'success', 2000);
-  } catch (err) {
-    showToast(`切换失败: ${String(err)}`, 'error');
-  }
-});
-
-elBtnSbClean.addEventListener('click', async () => {
-  try {
-    await app.callServerTool({ name: 'ios_env', arguments: { statusBar: 'clean' } });
-    elBtnSbClean.classList.add('active');
-    elBtnSbClear.classList.remove('active');
-    showToast('已开启 9:41 满电干净状态栏', 'success', 2000);
-  } catch (err) {
+    elBtnAutosyncOn.classList.toggle('active', prev);
+    elBtnAutosyncOff.classList.toggle('active', !prev);
     showToast(`设置失败: ${String(err)}`, 'error');
   }
-});
-elBtnSbClear.addEventListener('click', async () => {
+}
+elBtnAutosyncOn.addEventListener('click', () => void setAutoSyncOptimistic(true));
+elBtnAutosyncOff.addEventListener('click', () => void setAutoSyncOptimistic(false));
+
+// ---------------------------------------------------------------------------
+// Drawer 2: Appearance & Environment (Optimistic + Checked Error Handling)
+// ---------------------------------------------------------------------------
+async function setAppearanceOptimistic(mode: 'light' | 'dark') {
+  const prevDark = elBtnAppearanceDark.classList.contains('active');
+  elBtnAppearanceDark.classList.toggle('active', mode === 'dark');
+  elBtnAppearanceLight.classList.toggle('active', mode === 'light');
   try {
-    await app.callServerTool({ name: 'ios_env', arguments: { statusBar: 'clear' } });
-    elBtnSbClear.classList.add('active');
-    elBtnSbClean.classList.remove('active');
-    showToast('已恢复默认状态栏', 'success', 2000);
+    await callToolChecked('ios_env', { appearance: mode });
+    showToast(mode === 'dark' ? '已切换为深色外观' : '已切换为浅色外观', 'success', 1800);
   } catch (err) {
-    showToast(`恢复失败: ${String(err)}`, 'error');
+    elBtnAppearanceDark.classList.toggle('active', prevDark);
+    elBtnAppearanceLight.classList.toggle('active', !prevDark);
+    showToast(`切换失败: ${String(err)}`, 'error');
   }
-});
+}
+elBtnAppearanceLight.addEventListener('click', () => void setAppearanceOptimistic('light'));
+elBtnAppearanceDark.addEventListener('click', () => void setAppearanceOptimistic('dark'));
+
+async function setStatusBarOptimistic(mode: 'clean' | 'clear') {
+  const prevClean = elBtnSbClean.classList.contains('active');
+  elBtnSbClean.classList.toggle('active', mode === 'clean');
+  elBtnSbClear.classList.toggle('active', mode === 'clear');
+  try {
+    await callToolChecked('ios_env', { statusBar: mode });
+    showToast(mode === 'clean' ? '已开启 9:41 满电干净状态栏' : '已恢复默认状态栏', 'success', 1800);
+  } catch (err) {
+    elBtnSbClean.classList.toggle('active', prevClean);
+    elBtnSbClear.classList.toggle('active', !prevClean);
+    showToast(`状态栏设置失败: ${String(err)}`, 'error');
+  }
+}
+elBtnSbClean.addEventListener('click', () => void setStatusBarOptimistic('clean'));
+elBtnSbClear.addEventListener('click', () => void setStatusBarOptimistic('clear'));
 
 elBtnApplyFont.addEventListener('click', async () => {
+  elBtnApplyFont.disabled = true;
   try {
-    await app.callServerTool({ name: 'ios_env', arguments: { contentSize: elSelectFontSize.value } });
+    await callToolChecked('ios_env', { contentSize: elSelectFontSize.value });
     showToast('已应用新的系统字号', 'success', 2000);
   } catch (err) {
     showToast(`设置字号失败: ${String(err)}`, 'error');
+  } finally {
+    elBtnApplyFont.disabled = !elIdleOverlay.classList.contains('hidden');
   }
 });
 
 elBtnOpenUrl.addEventListener('click', async () => {
   const url = elInputDeeplink.value.trim();
   if (!url) return;
+  elBtnOpenUrl.disabled = true;
   try {
-    await app.callServerTool({ name: 'ios_env', arguments: { openUrl: url } });
+    await callToolChecked('ios_env', { openUrl: url });
     showToast(`已在模拟器中打开: ${url}`, 'success');
   } catch (err) {
     showToast(`打开失败: ${String(err)}`, 'error');
+  } finally {
+    elBtnOpenUrl.disabled = !elIdleOverlay.classList.contains('hidden');
   }
 });
 
@@ -1256,23 +1321,28 @@ elBtnSendPush.addEventListener('click', async () => {
     showToast('请先填写目标 App 的 Bundle ID', 'error');
     return;
   }
+  elBtnSendPush.disabled = true;
   try {
-    await app.callServerTool({ name: 'ios_env', arguments: { push: { bundleId, title: 'AGY iOS', body } } });
+    await callToolChecked('ios_env', { push: { bundleId, title: 'AGY iOS', body } });
     showToast(`已向 ${bundleId} 发送模拟推送`, 'success');
   } catch (err) {
     showToast(`推送失败: ${String(err)}`, 'error');
+  } finally {
+    elBtnSendPush.disabled = !elIdleOverlay.classList.contains('hidden');
   }
 });
 
 // ---------------------------------------------------------------------------
-// Drawer 3: Logs
+// Drawer 3: Logs (Optimistic Toggle)
 // ---------------------------------------------------------------------------
 elBtnLogStream.addEventListener('click', () => {
   const enable = !currentStatus?.logsStreaming;
   if (ws && ws.readyState === WebSocket.OPEN) {
+    elBtnLogStream.textContent = enable ? '停止监听' : '开始监听';
+    if (currentStatus) currentStatus = { ...currentStatus, logsStreaming: enable };
     ws.send(JSON.stringify({ type: 'toggle_logs', enable, process: elInputLogProcess.value.trim() }));
   } else {
-    showToast('实时日志需要保持本地连接，请先恢复画面连接', 'error');
+    showToast('实时日志需要先启动并连接模拟器', 'error');
   }
 });
 elBtnLogClear.addEventListener('click', () => {
@@ -1316,26 +1386,37 @@ elFrameBezel.addEventListener('click', () => applyFrameStyle('bezel'));
 elFrameNone.addEventListener('click', () => applyFrameStyle('none'));
 
 elBtnWdaConnect.addEventListener('click', async () => {
+  elBtnWdaConnect.disabled = true;
   showToast('正在通过 iproxy 连接 USB 真机 WebDriverAgent…', 'info');
   try {
-    const res = await app.callServerTool({ name: 'ios_wda', arguments: { action: 'connect' } });
+    const res = await callToolChecked('ios_wda', { action: 'connect' });
     const txt = res.content?.find((c) => c.type === 'text') as { text?: string } | undefined;
-    showToast(txt?.text || 'WDA 状态已更新', res.isError ? 'error' : 'success', 5000);
+    showToast(txt?.text || 'WDA 状态已更新', 'success', 4500);
     await refreshStatus();
   } catch (err) {
-    showToast(`WDA 连接失败: ${String(err)}`, 'error');
+    showToast(`WDA 连接失败: ${String(err)}`, 'error', 5500);
+  } finally {
+    elBtnWdaConnect.disabled = false;
   }
 });
 elBtnWdaDisconnect.addEventListener('click', async () => {
-  await app.callServerTool({ name: 'ios_wda', arguments: { action: 'disconnect' } }).catch(() => undefined);
-  showToast('已断开 USB 真机隧道', 'info');
-  await refreshStatus();
+  elBtnWdaDisconnect.disabled = true;
+  try {
+    await callToolChecked('ios_wda', { action: 'disconnect' });
+    showToast('已断开 USB 真机隧道', 'info');
+    await refreshStatus();
+  } catch (err) {
+    showToast(`断开失败: ${String(err)}`, 'error');
+  } finally {
+    elBtnWdaDisconnect.disabled = false;
+  }
 });
 
 // ---------------------------------------------------------------------------
-// MCP App SDK Lifecycle
+// MCP App SDK Lifecycle (guard against stale host replay after user Stop/Switch!)
 // ---------------------------------------------------------------------------
 app.ontoolresult = (result) => {
+  if (stoppingInProgress || hasHydratedFromServer) return;
   const sc = result.structuredContent as {
     status?: StreamStatus;
     devices?: { simulators: DeviceInfo[]; physical: DeviceInfo[]; activeUdid: string | null };
@@ -1350,6 +1431,7 @@ app.onhostcontextchanged = (ctx) => {
 };
 
 async function bootstrap() {
+  syncLiveControls(false);
   try {
     await app.connect();
     const ctx = app.getHostContext();
