@@ -961,6 +961,15 @@ async function main() {
   process.once('SIGTERM', () => void shutdown());
   process.stdin.once('end', () => void shutdown());
 
+  // Never let a transient async rejection or socket error crash the MCP server into MCP_SERVER_STATUS_ERROR
+  process.on('unhandledRejection', (reason) => {
+    const msg = reason instanceof Error ? reason.stack || reason.message : String(reason);
+    process.stderr.write(`[agy-ios] Caught unhandledRejection: ${msg}\n`);
+  });
+  process.on('uncaughtException', (err) => {
+    process.stderr.write(`[agy-ios] Caught uncaughtException: ${err.stack || err.message}\n`);
+  });
+
   const transport = new StdioServerTransport();
   await server.connect(transport);
 }

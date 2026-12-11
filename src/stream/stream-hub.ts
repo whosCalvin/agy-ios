@@ -142,7 +142,9 @@ export class StreamHub {
     const changed = device?.udid !== this.activeDevice?.udid;
     this.activeDevice = device;
     if (changed && this.isStreaming()) {
-      void this.restartStream();
+      void this.restartStream().catch((err) => {
+        process.stderr.write(`[agy-ios] restartStream error: ${String(err)}\n`);
+      });
     }
   }
 
@@ -237,10 +239,18 @@ export class StreamHub {
 
         const url = new URL(req.url ?? '/', 'http://127.0.0.1');
         if (url.pathname === '/health') {
-          void this.getStatus().then((status) => {
-            res.writeHead(200, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify(status));
-          });
+          void this.getStatus()
+            .then((status) => {
+              if (res.writableEnded || res.destroyed) return;
+              res.writeHead(200, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify(status));
+            })
+            .catch(() => {
+              if (!res.writableEnded && !res.destroyed) {
+                res.writeHead(500);
+                res.end('Internal Error');
+              }
+            });
           return;
         }
 
@@ -287,7 +297,14 @@ export class StreamHub {
       await listenOn(0);
     }
 
+    this.server!.on('error', (err) => {
+      process.stderr.write(`[agy-ios] HTTP stream server error: ${err.message}\n`);
+    });
+
     this.wss = new WebSocketServer({ server: this.server!, path: '/ws' });
+    this.wss.on('error', (err) => {
+      process.stderr.write(`[agy-ios] WebSocketServer error: ${err.message}\n`);
+    });
     this.wss.on('connection', (ws) => this.handleWsClient(ws));
 
     return this.port;
@@ -310,7 +327,9 @@ export class StreamHub {
     }
 
     if (!this.manuallyStopped && !this.isStreaming()) {
-      void this.ensureStreaming();
+      void this.ensureStreaming().catch((err) => {
+        process.stderr.write(`[agy-ios] ensureStreaming (mjpeg) error: ${String(err)}\n`);
+      });
     }
 
     req.on('close', () => {
@@ -319,28 +338,51 @@ export class StreamHub {
     });
   }
 
+  private safeWsSend(ws: WebSocket, data: string | Buffer, binary = false): void {
+    if (ws.readyState !== WebSocket.OPEN) return;
+    try {
+      ws.send(data, binary ? { binary: true } : {}, (err) => {
+        if (err) {
+          this.wsClients.delete(ws);
+        }
+      });
+    } catch {
+      this.wsClients.delete(ws);
+    }
+  }
+
   private handleWsClient(ws: WebSocket): void {
     this.clearIdleTimer();
     this.wsClients.add(ws);
 
-    void this.getStatus().then((status) => {
-      if (ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({ type: 'status', data: status }));
-      }
+    ws.on('error', (err) => {
+      process.stderr.write(`[agy-ios] WS client error: ${err.message}\n`);
+      this.wsClients.delete(ws);
+      this.scheduleIdleCheck();
     });
 
+    void this.getStatus()
+      .then((status) => {
+        this.safeWsSend(ws, JSON.stringify({ type: 'status', data: status }));
+      })
+      .catch(() => undefined);
+
     // Immediately paint latest cached frame over binary WS for instant first frame
-    if (this.latestFrame && ws.readyState === WebSocket.OPEN) {
-      ws.send(this.latestFrame, { binary: true });
+    if (this.latestFrame) {
+      this.safeWsSend(ws, this.latestFrame, true);
     }
     if (!this.manuallyStopped && !this.isStreaming()) {
-      void this.ensureStreaming();
+      void this.ensureStreaming().catch((err) => {
+        process.stderr.write(`[agy-ios] ensureStreaming (ws) error: ${String(err)}\n`);
+      });
     }
 
     ws.on('message', (raw) => {
       try {
         const msg = JSON.parse(String(raw)) as Record<string, unknown>;
-        void this.handleWsMessage(msg);
+        void this.handleWsMessage(msg).catch((err) => {
+          process.stderr.write(`[agy-ios] WS message handler error (${String(msg.type ?? '')}): ${String(err)}\n`);
+        });
       } catch {
         // ignore malformed message
       }
@@ -461,7 +503,7 @@ export class StreamHub {
             this.startFallbackPoller(device);
           }
         }
-        void this.broadcastStatus();
+        void this.broadcastStatus().catch(() => undefined);
       }
     });
   }
@@ -575,7 +617,7 @@ export class StreamHub {
     for (const ws of this.wsClients) {
       if (ws.readyState !== WebSocket.OPEN) continue;
       if (ws.bufferedAmount > 128 * 1024) continue;
-      ws.send(frame, { binary: true });
+      this.safeWsSend(ws, frame, true);
     }
 
     // Legacy HTTP MJPEG fallback clients
@@ -613,9 +655,7 @@ export class StreamHub {
   private broadcastJson(payload: unknown): void {
     const raw = JSON.stringify(payload);
     for (const ws of this.wsClients) {
-      if (ws.readyState === WebSocket.OPEN) {
-        ws.send(raw);
-      }
+      this.safeWsSend(ws, raw, false);
     }
   }
 
@@ -665,7 +705,7 @@ export class StreamHub {
           this.logBatchTimer = null;
         }
         flushLogs();
-        void this.broadcastStatus();
+        void this.broadcastStatus().catch(() => undefined);
       }
     });
   }
@@ -895,9 +935,9 @@ export class StreamHub {
     this.clearIdleTimer();
     this.idleTimer = setTimeout(() => {
       if (this.mjpegClients.size === 0 && this.wsClients.size === 0) {
-        void this.stopStreamingOnly();
-        void this.stopLogStream();
-        void axePool.closeAll();
+        void this.stopStreamingOnly().catch(() => undefined);
+        void this.stopLogStream().catch(() => undefined);
+        void axePool.closeAll().catch(() => undefined);
       }
     }, 25_000);
     this.idleTimer.unref();

@@ -105,6 +105,15 @@ class AxeServeSession {
         }
       });
 
+      proc.once('error', (err) => {
+        clearTimeout(readyTimer);
+        if (!readySettled) {
+          readySettled = true;
+          reject(new Error(`axe serve spawn failed: ${err.message}`));
+        }
+        this.failAll(err);
+      });
+
       proc.once('exit', (code) => {
         clearTimeout(readyTimer);
         if (!readySettled) {

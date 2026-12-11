@@ -572,7 +572,7 @@ export class IosController {
         const filePath = await this.cache.createFilePath('screenshots', 'ios', '.jpg');
         const fs = await import('node:fs/promises');
         await fs.writeFile(filePath, liveBuf);
-        void this.cache.pruneBucket('screenshots', 50);
+        void this.cache.pruneBucket('screenshots', 50).catch(() => undefined);
         const base64 = liveBuf.toString('base64');
         const meta = `[iOS Simulator Screenshot]\nDevice: ${dev.name} (${dev.runtime}, ${dev.logicalWidth}x${dev.logicalHeight}pt)\nFile: ${filePath}`;
         const stored = this.rememberScreenshot(base64, 'image/jpeg', filePath, meta);

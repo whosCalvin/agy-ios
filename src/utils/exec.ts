@@ -101,10 +101,18 @@ export function spawnManaged(
   args: string[],
   options?: SpawnOptions,
 ): ChildProcess {
-  return spawn(cmd, args, {
+  const child = spawn(cmd, args, {
     ...options,
     env: buildEnv(options?.env as Record<string, string | undefined> | undefined),
   });
+  // Prevent unhandled EventEmitter 'error' or stdin EPIPE from ever crashing the MCP server process
+  child.on('error', (err) => {
+    process.stderr.write(`[agy-ios] child process error (${cmd}): ${err.message}\n`);
+  });
+  child.stdin?.on('error', () => {
+    // Expected EPIPE when child exits while stdin write is in flight
+  });
+  return child;
 }
 
 export async function commandExists(cmd: string): Promise<boolean> {

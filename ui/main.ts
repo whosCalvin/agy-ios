@@ -419,16 +419,25 @@ async function clearStagedContext(silent = false): Promise<void> {
 }
 
 /**
- * Unified MCP tool caller that ALWAYS inspects `res.isError` (MCP SDK resolves Promises even on tool errors!).
+ * Unified MCP tool caller that ALWAYS inspects `res.isError` (MCP SDK resolves Promises even on tool errors!)
+ * and translates host MCP server lifecycle errors into actionable Chinese prompts.
  */
 async function callToolChecked(name: string, args: Record<string, unknown> = {}) {
-  const res = await app.callServerTool({ name, arguments: args });
-  if (res.isError) {
-    const txt = res.content?.find((c) => c.type === 'text') as { text?: string } | undefined;
-    const msg = (txt?.text || `Tool ${name} failed`).replace(/^Error:\s*/i, '');
-    throw new Error(msg);
+  try {
+    const res = await app.callServerTool({ name, arguments: args });
+    if (res.isError) {
+      const txt = res.content?.find((c) => c.type === 'text') as { text?: string } | undefined;
+      const msg = (txt?.text || `Tool ${name} failed`).replace(/^Error:\s*/i, '');
+      throw new Error(msg);
+    }
+    return res;
+  } catch (err) {
+    const raw = err instanceof Error ? err.message : String(err);
+    if (raw.includes('MCP_SERVER_STATUS_ERROR') || raw.includes('is not ready')) {
+      throw new Error('插件后台 MCP 服务未就绪或已断开，请关闭并重开右侧 iOS Simulator 面板（或在 MCP Servers 设置中重启 agy-ios）');
+    }
+    throw err;
   }
-  return res;
 }
 
 const DEVICE_LIVE_CONTROLS: HTMLButtonElement[] = [
